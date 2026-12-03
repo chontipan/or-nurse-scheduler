@@ -92,6 +92,7 @@ export interface CoreRulesConfig {
   maxLockOtSpread: number;
   balanceHolidaysAcrossMonths: boolean;
   avoidBackToBackHoliday: boolean;
+  balanceFestivalHolidays: boolean;
 }
 
 export const DEFAULT_CORE_RULES: CoreRulesConfig = {
@@ -111,13 +112,21 @@ export const DEFAULT_CORE_RULES: CoreRulesConfig = {
   maxLockOtSpread: 4,
   balanceHolidaysAcrossMonths: true,
   avoidBackToBackHoliday: true,
+  balanceFestivalHolidays: true,
 };
 
 export interface NurseCarryOver {
   totalOt: number;
   holidayOt: number;
+  festivalOt: number;
   nightOt: number;
   lastDayWasNight: boolean;
+}
+
+export interface FestivalHolidayInfo {
+  day: number;
+  name: string;
+  isMajorFestival: boolean;
 }
 
 export type CarryOverStats = Record<number, NurseCarryOver>;

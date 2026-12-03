@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarOff, Search, X } from 'lucide-react';
-import { getDaysInMonth, getWeekdayIndex } from '../data/initialData';
+import {
+  getDaysInMonth,
+  getFestivalHolidays,
+  getWeekdayIndex,
+} from '../data/initialData';
 import {
   ALL_SHIFT_CODES,
   type CoreRulesConfig,
@@ -58,6 +62,13 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
     [daysInMonth]
   );
   const holidaySet = useMemo(() => new Set(schedule.holidays), [schedule.holidays]);
+  const festivalMap = useMemo(
+    () =>
+      new Map(
+        getFestivalHolidays(schedule.yearBE, schedule.month).map((f) => [f.day, f])
+      ),
+    [schedule.yearBE, schedule.month]
+  );
 
   const nurseStats = useMemo(
     () => computeNurseStats(schedule, nurses),
@@ -217,19 +228,29 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                 </th>
                 {days.map((d) => {
                   const isHol = holidaySet.has(d);
+                  const fest = festivalMap.get(d);
                   const dow = getWeekdayIndex(schedule.yearBE, schedule.month, d);
                   return (
                     <th
                       key={d}
                       onClick={() => onToggleHoliday(d)}
-                      title={`คลิกเพื่อสลับวันที่ ${d} เป็น${isHol ? 'วันราชการ' : 'วันหยุด'}`}
+                      title={
+                        fest
+                          ? `วันที่ ${d} (${fest.name}) — คลิกเพื่อสลับเป็น${isHol ? 'วันราชการ' : 'วันหยุด'}`
+                          : `คลิกเพื่อสลับวันที่ ${d} เป็น${isHol ? 'วันราชการ' : 'วันหยุด'}`
+                      }
                       className={`border-b border-r border-slate-200 px-1 py-1 text-center cursor-pointer select-none transition-colors min-w-[48px] w-12 ${
-                        isHol
-                          ? 'bg-rose-100/90 text-rose-800 hover:bg-rose-200'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        fest
+                          ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                          : isHol
+                            ? 'bg-rose-100/90 text-rose-800 hover:bg-rose-200'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
-                      <div className="font-bold leading-tight">{d}</div>
+                      <div className="font-bold leading-tight">
+                        {d}
+                        {fest && <span className="text-amber-600 ml-0.5">★</span>}
+                      </div>
                       <div className="text-[10px] opacity-80">{THAI_WEEKDAYS[dow]}</div>
                     </th>
                   );

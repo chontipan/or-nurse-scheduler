@@ -285,6 +285,7 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
                 ['avoidNightToHolidayMorning', 'ห้ามขึ้นเวรดึกต่อด้วยเวรเช้าวันหยุด (ชOT)'],
                 ['balanceHolidaysAcrossMonths', 'เกลี่ยเวรวันหยุดและยอด OT สะสมข้ามเดือนอัตโนมัติ'],
                 ['avoidBackToBackHoliday', 'หลีกเลี่ยงการจัดเวรวันหยุดติดกัน 2 สุดสัปดาห์ซ้อน'],
+                ['balanceFestivalHolidays', 'เกลี่ยวันหยุดเทศกาล/นักขัตฤกษ์ให้เท่าเทียมข้ามปี (เช่น ปีใหม่–สงกรานต์ไม่ซ้ำคนเดิม)'],
                 ['checkFairnessSpread', 'แจ้งเตือนเมื่อส่วนต่างเวร OT ในกลุ่มล็อคเกินเกณฑ์'],
               ] as [keyof CoreRulesConfig, string][]
             ).map(([key, label]) => (

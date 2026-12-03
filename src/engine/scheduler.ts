@@ -1,4 +1,8 @@
-import { getDaysInMonth, getWeekdayIndex } from '../data/initialData';
+import {
+  getDaysInMonth,
+  getFestivalHolidays,
+  getWeekdayIndex,
+} from '../data/initialData';
 import {
   type CarryOverStats,
   type CoreRulesConfig,
@@ -50,6 +54,7 @@ export function computeCarryOverStats(
     result[n.id] = {
       totalOt: 0,
       holidayOt: 0,
+      festivalOt: 0,
       nightOt: 0,
       lastDayWasNight: false,
     };
@@ -64,6 +69,9 @@ export function computeCarryOverStats(
   for (const sched of priorSchedules) {
     const daysInMonth = getDaysInMonth(sched.yearBE, sched.month);
     const holidaySet = new Set(sched.holidays);
+    const festivalDaySet = new Set(
+      getFestivalHolidays(sched.yearBE, sched.month).map((f) => f.day)
+    );
     for (const n of nurses) {
       const row = sched.grid[n.id];
       if (!row) continue;
@@ -72,6 +80,7 @@ export function computeCarryOverStats(
         if (!isOtShift(code)) continue;
         result[n.id].totalOt++;
         if (holidaySet.has(d)) result[n.id].holidayOt++;
+        if (festivalDaySet.has(d)) result[n.id].festivalOt++;
         if (isHardNightShift(code)) result[n.id].nightOt++;
       }
     }
@@ -194,6 +203,9 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
 
   const daysInMonth = getDaysInMonth(yearBE, month);
   const holidaySet = new Set(holidays);
+  const festivalDaySet = new Set(
+    getFestivalHolidays(yearBE, month).map((f) => f.day)
+  );
   const sortedHolidays = Array.from(holidaySet)
     .filter((d) => d >= 1 && d <= daysInMonth)
     .sort((a, b) => a - b);
@@ -212,12 +224,16 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
   const otCounts: Record<number, number> = {};
   const holidayOtCounts: Record<number, number> = {};
   const lastHolidayOtDay: Record<number, number> = {};
+  const festivalOtCounts: Record<number, number> = {};
+  const lastFestivalOtDay: Record<number, number> = {};
 
   for (const nurse of nurses) {
     grid[nurse.id] = {};
     otCounts[nurse.id] = 0;
     holidayOtCounts[nurse.id] = 0;
     lastHolidayOtDay[nurse.id] = -99;
+    festivalOtCounts[nurse.id] = 0;
+    lastFestivalOtDay[nurse.id] = -99;
     for (let d = 1; d <= daysInMonth; d++) {
       if (leaveSet.has(`${nurse.id}-${d}`)) {
         grid[nurse.id][d] = 'ลา';
@@ -260,6 +276,10 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
         holidayOtCounts[nurseId] = (holidayOtCounts[nurseId] ?? 0) + 1;
         lastHolidayOtDay[nurseId] = day;
       }
+      if (festivalDaySet.has(day)) {
+        festivalOtCounts[nurseId] = (festivalOtCounts[nurseId] ?? 0) + 1;
+        lastFestivalOtDay[nurseId] = day;
+      }
     }
   };
 
@@ -272,6 +292,20 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
   const effectiveHolidayScore = (nurse: Nurse): number => {
     const pastHol = carryOver?.[nurse.id]?.holidayOt ?? 0;
     return pastHol + (holidayOtCounts[nurse.id] ?? 0);
+  };
+
+  const effectiveFestivalScore = (nurse: Nurse): number => {
+    const pastFest = carryOver?.[nurse.id]?.festivalOt ?? 0;
+    return pastFest + (festivalOtCounts[nurse.id] ?? 0);
+  };
+
+  const festivalPenaltyForNurse = (nurse: Nurse, day: number): number => {
+    if (!rulesConfig.balanceFestivalHolidays || !festivalDaySet.has(day)) return 0;
+    const sameFestStreak =
+      lastFestivalOtDay[nurse.id] > 0 && day - lastFestivalOtDay[nurse.id] <= 3
+        ? 2000
+        : 0;
+    return effectiveFestivalScore(nurse) * 40 + sameFestStreak;
   };
 
   const getEffectiveLockId = (nurse: Nurse, day: number): number | null => {
@@ -308,7 +342,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
     const isHoliday = holidaySet.has(day);
 
     const scoreCandidate = (n: Nurse): number => {
-      let score = effectiveTotalScore(n);
+      let score = effectiveTotalScore(n) + festivalPenaltyForNurse(n, day);
       if (isHoliday && rulesConfig.balanceHolidaysAcrossMonths) {
         score += effectiveHolidayScore(n) * 5;
         if (
@@ -370,8 +404,22 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
         members.reduce((sum, m) => sum + effectiveHolidayScore(m), 0) / members.length;
       const avgTotal =
         members.reduce((sum, m) => sum + effectiveTotalScore(m), 0) / members.length;
+      const avgFestival =
+        rulesConfig.balanceFestivalHolidays && festivalDaySet.has(day)
+          ? members.reduce((sum, m) => sum + effectiveFestivalScore(m), 0) /
+            members.length
+          : 0;
 
       let penalty = 0;
+      if (
+        rulesConfig.balanceFestivalHolidays &&
+        festivalDaySet.has(day) &&
+        members.some(
+          (m) => lastFestivalOtDay[m.id] > 0 && day - lastFestivalOtDay[m.id] <= 3
+        )
+      ) {
+        penalty += 2000;
+      }
       if (
         rulesConfig.avoidBackToBackHoliday &&
         members.some((m) => lastHolidayOtDay[m.id] > 0 && day - lastHolidayOtDay[m.id] <= 6)
@@ -385,7 +433,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
       const tieBreaker = ((lid - lockCursor + totalLocks) % totalLocks) * 0.01;
       scored.push({
         lid,
-        score: avgHoliday * 10 + avgTotal + penalty + tieBreaker,
+        score: avgFestival * 40 + avgHoliday * 10 + avgTotal + penalty + tieBreaker,
       });
     }
 
@@ -582,6 +630,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
           const aScore =
             (carryOver?.[a.id]?.totalOt ?? 0) +
             otCounts[a.id] +
+            festivalPenaltyForNurse(a, d) +
             (isHoliday && rulesConfig.balanceHolidaysAcrossMonths
               ? effectiveHolidayScore(a) * 3
               : 0) +
@@ -589,6 +638,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
           const bScore =
             (carryOver?.[b.id]?.totalOt ?? 0) +
             otCounts[b.id] +
+            festivalPenaltyForNurse(b, d) +
             (isHoliday && rulesConfig.balanceHolidaysAcrossMonths
               ? effectiveHolidayScore(b) * 3
               : 0) +
@@ -675,9 +725,11 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
         (a, b) =>
           (carryOver?.[a.id]?.totalOt ?? 0) +
           otCounts[a.id] +
+          festivalPenaltyForNurse(a, day) +
           (isHoliday ? effectiveHolidayScore(a) * 3 : 0) -
           ((carryOver?.[b.id]?.totalOt ?? 0) +
             otCounts[b.id] +
+            festivalPenaltyForNurse(b, day) +
             (isHoliday ? effectiveHolidayScore(b) * 3 : 0)) || a.id - b.id
       );
 
@@ -695,9 +747,11 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
       .sort(
         (a, b) =>
           effectiveTotalScore(a) +
+          festivalPenaltyForNurse(a, day) +
           (isHoliday ? effectiveHolidayScore(a) * 3 : 0) -
-          (effectiveTotalScore(b) + (isHoliday ? effectiveHolidayScore(b) * 3 : 0)) ||
-          a.id - b.id
+          (effectiveTotalScore(b) +
+            festivalPenaltyForNurse(b, day) +
+            (isHoliday ? effectiveHolidayScore(b) * 3 : 0)) || a.id - b.id
       );
 
     if (secondaryAvail.length > 0) {

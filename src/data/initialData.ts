@@ -1,4 +1,9 @@
-import type { LeaveRequest, LockTransfer, Nurse } from '../types';
+import type {
+  FestivalHolidayInfo,
+  LeaveRequest,
+  LockTransfer,
+  Nurse,
+} from '../types';
 
 export const UOT_PAIRS: Record<number, { label: string; nurseIds: [number, number] }> = {
   1: { label: 'คู่ 1 (ภูริชญา - ฐาปนี)', nurseIds: [9, 28] },
@@ -100,8 +105,93 @@ export const INITIAL_LEAVES: LeaveRequest[] = [];
 export const INITIAL_TRANSFERS: LockTransfer[] = [];
 
 /**
+ * Thai fixed public holidays and Buddhist holidays (2568–2571 BE).
+ */
+export function getFestivalHolidays(
+  yearBE: number,
+  month: number
+): FestivalHolidayInfo[] {
+  const daysInMonth = getDaysInMonth(yearBE, month);
+  const items: FestivalHolidayInfo[] = [];
+
+  const fixedByMonth: Record<number, FestivalHolidayInfo[]> = {
+    1: [{ day: 1, name: 'วันขึ้นปีใหม่', isMajorFestival: true }],
+    4: [
+      { day: 6, name: 'วันจักรี', isMajorFestival: false },
+      { day: 13, name: 'วันสงกรานต์', isMajorFestival: true },
+      { day: 14, name: 'วันสงกรานต์', isMajorFestival: true },
+      { day: 15, name: 'วันสงกรานต์', isMajorFestival: true },
+    ],
+    5: [
+      { day: 1, name: 'วันแรงงานแห่งชาติ', isMajorFestival: false },
+      { day: 4, name: 'วันฉัตรมงคล', isMajorFestival: false },
+    ],
+    6: [{ day: 3, name: 'วันเฉลิมฯ พระราชินี', isMajorFestival: false }],
+    7: [{ day: 28, name: 'วันเฉลิมฯ ร.10', isMajorFestival: false }],
+    8: [{ day: 12, name: 'วันแม่แห่งชาติ', isMajorFestival: true }],
+    10: [
+      { day: 13, name: 'วันนวมินทรมหาราช', isMajorFestival: false },
+      { day: 23, name: 'วันปิยมหาราช', isMajorFestival: false },
+    ],
+    12: [
+      { day: 5, name: 'วันพ่อแห่งชาติ', isMajorFestival: true },
+      { day: 10, name: 'วันรัฐธรรมนูญ', isMajorFestival: false },
+      { day: 31, name: 'วันสิ้นปี', isMajorFestival: true },
+    ],
+  };
+
+  for (const f of fixedByMonth[month] ?? []) {
+    if (f.day <= daysInMonth) items.push(f);
+  }
+
+  // Thai Buddhist holidays (มาฆบูชา, วิสาขบูชา, อาสาฬหบูชา, เข้าพรรษา) for 2568–2571
+  const buddhistHolidays: Record<number, Record<number, FestivalHolidayInfo[]>> = {
+    2568: {
+      2: [{ day: 12, name: 'วันมาฆบูชา', isMajorFestival: false }],
+      5: [{ day: 11, name: 'วันวิสาขบูชา', isMajorFestival: false }],
+      7: [
+        { day: 10, name: 'วันอาสาฬหบูชา', isMajorFestival: false },
+        { day: 11, name: 'วันเข้าพรรษา', isMajorFestival: false },
+      ],
+    },
+    2569: {
+      3: [{ day: 3, name: 'วันมาฆบูชา', isMajorFestival: false }],
+      5: [{ day: 31, name: 'วันวิสาขบูชา', isMajorFestival: false }],
+      7: [
+        { day: 29, name: 'วันอาสาฬหบูชา', isMajorFestival: false },
+        { day: 30, name: 'วันเข้าพรรษา', isMajorFestival: false },
+      ],
+    },
+    2570: {
+      2: [{ day: 21, name: 'วันมาฆบูชา', isMajorFestival: false }],
+      5: [{ day: 20, name: 'วันวิสาขบูชา', isMajorFestival: false }],
+      7: [
+        { day: 18, name: 'วันอาสาฬหบูชา', isMajorFestival: false },
+        { day: 19, name: 'วันเข้าพรรษา', isMajorFestival: false },
+      ],
+    },
+    2571: {
+      2: [{ day: 10, name: 'วันมาฆบูชา', isMajorFestival: false }],
+      5: [{ day: 8, name: 'วันวิสาขบูชา', isMajorFestival: false }],
+      7: [
+        { day: 6, name: 'วันอาสาฬหบูชา', isMajorFestival: false },
+        { day: 7, name: 'วันเข้าพรรษา', isMajorFestival: false },
+      ],
+    },
+  };
+
+  for (const b of buddhistHolidays[yearBE]?.[month] ?? []) {
+    if (b.day <= daysInMonth && !items.some((i) => i.day === b.day)) {
+      items.push(b);
+    }
+  }
+
+  return items.sort((a, b) => a.day - b.day);
+}
+
+/**
  * Default holidays for a given Buddhist Era year and 1-based month.
- * Includes weekends plus major Thai fixed public holidays, and uses exact
+ * Includes weekends plus major Thai fixed & Buddhist public holidays, and uses exact
  * Dec 2569 holidays from the hospital's official แบบ คต.2 template.
  */
 export function getDefaultHolidays(yearBE: number, month: number): number[] {
@@ -120,29 +210,23 @@ export function getDefaultHolidays(yearBE: number, month: number): number[] {
     }
   }
 
-  // Major fixed Thai public holidays
-  const fixedHolidays: Record<number, number[]> = {
-    1: [1],
-    4: [6, 13, 14, 15],
-    5: [1, 4],
-    6: [3],
-    7: [28],
-    8: [12],
-    10: [13, 23],
-    12: [5, 10, 31],
-  };
-
-  for (const h of fixedHolidays[month] ?? []) {
-    if (h <= daysInMonth) {
-      holidays.add(h);
-    }
+  const festivals = getFestivalHolidays(yearBE, month);
+  for (const f of festivals) {
+    holidays.add(f.day);
   }
 
-  // Substitute holiday if weekend overlaps fixed holiday (basic Mon shift)
-  for (const h of fixedHolidays[month] ?? []) {
-    const dow = new Date(yearCE, month - 1, h).getDay();
-    if (dow === 6 && h + 2 <= daysInMonth) holidays.add(h + 2);
-    if (dow === 0 && h + 1 <= daysInMonth) holidays.add(h + 1);
+  // Substitute holiday if weekend overlaps a festival holiday (next non-holiday weekday)
+  for (const f of festivals) {
+    const dow = new Date(yearCE, month - 1, f.day).getDay();
+    if (dow === 6 || dow === 0) {
+      let sub = f.day + 1;
+      while (sub <= daysInMonth && holidays.has(sub)) {
+        sub++;
+      }
+      if (sub <= daysInMonth) {
+        holidays.add(sub);
+      }
+    }
   }
 
   return Array.from(holidays).sort((a, b) => a - b);

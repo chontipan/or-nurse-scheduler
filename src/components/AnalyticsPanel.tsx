@@ -7,7 +7,7 @@ import {
   CheckCircle2,
   Info,
 } from 'lucide-react';
-import { getDaysInMonth } from '../data/initialData';
+import { getDaysInMonth, getFestivalHolidays } from '../data/initialData';
 import {
   type MonthSchedule,
   type Nurse,
@@ -31,7 +31,9 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   nurses,
   warnings,
 }) => {
-  const [sortBy, setSortBy] = useState<'total' | 'holiday' | 'night' | 'id'>('holiday');
+  const [sortBy, setSortBy] = useState<'total' | 'holiday' | 'festival' | 'night' | 'id'>(
+    'festival'
+  );
   const stats = useMemo(() => computeNurseStats(schedule, nurses), [schedule, nurses]);
 
   const summary = useMemo(() => {
@@ -85,10 +87,14 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
       .map((n) => {
         let totalOt = 0;
         let holidayOt = 0;
+        let festivalOt = 0;
         let nightOt = 0;
         for (const sched of ordered) {
           const daysInM = getDaysInMonth(sched.yearBE, sched.month);
           const holSet = new Set(sched.holidays);
+          const festSet = new Set(
+            getFestivalHolidays(sched.yearBE, sched.month).map((f) => f.day)
+          );
           const row = sched.grid[n.id];
           if (!row) continue;
           for (let d = 1; d <= daysInM; d++) {
@@ -96,6 +102,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
             if (!isOtShift(code)) continue;
             totalOt++;
             if (holSet.has(d)) holidayOt++;
+            if (festSet.has(d)) festivalOt++;
             if (code === 'ดOT' || code === 'ช/ดOT') nightOt++;
           }
         }
@@ -103,6 +110,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
           nurse: n,
           totalOt,
           holidayOt,
+          festivalOt,
           nightOt,
           avgPerMonth: monthCount > 0 ? totalOt / monthCount : 0,
         };
@@ -111,11 +119,19 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
     const lockRows = rows.filter((r) => r.nurse.roleGroup === 'LOCK');
     const lockTotals = lockRows.map((r) => r.totalOt);
     const lockHolidays = lockRows.map((r) => r.holidayOt);
+    const lockFestivals = lockRows.map((r) => r.festivalOt);
 
     const sortedRows = [...rows].sort((a, b) => {
       if (sortBy === 'id') return a.nurse.id - b.nurse.id;
       if (sortBy === 'total') return b.totalOt - a.totalOt || a.nurse.id - b.nurse.id;
       if (sortBy === 'night') return b.nightOt - a.nightOt || a.nurse.id - b.nurse.id;
+      if (sortBy === 'festival') {
+        return (
+          b.festivalOt - a.festivalOt ||
+          b.holidayOt - a.holidayOt ||
+          a.nurse.id - b.nurse.id
+        );
+      }
       return b.holidayOt - a.holidayOt || b.totalOt - a.totalOt || a.nurse.id - b.nurse.id;
     });
 
@@ -126,6 +142,8 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
       lockTotalMax: lockTotals.length ? Math.max(...lockTotals) : 0,
       lockHolidayMin: lockHolidays.length ? Math.min(...lockHolidays) : 0,
       lockHolidayMax: lockHolidays.length ? Math.max(...lockHolidays) : 0,
+      lockFestivalMin: lockFestivals.length ? Math.min(...lockFestivals) : 0,
+      lockFestivalMax: lockFestivals.length ? Math.max(...lockFestivals) : 0,
       rows: sortedRows,
     };
   }, [allSchedules, nurses, sortBy]);
@@ -311,14 +329,20 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
             <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
               วันหยุดสะสม (กลุ่มล็อค): {multiMonthData.lockHolidayMin}–{multiMonthData.lockHolidayMax} เวร
             </span>
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+              เทศกาลสะสม (กลุ่มล็อค): {multiMonthData.lockFestivalMin}–{multiMonthData.lockFestivalMax} เวร
+            </span>
 
             <select
               value={sortBy}
               onChange={(e) =>
-                setSortBy(e.target.value as 'total' | 'holiday' | 'night' | 'id')
+                setSortBy(
+                  e.target.value as 'total' | 'holiday' | 'festival' | 'night' | 'id'
+                )
               }
               className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
             >
+              <option value="festival">เรียงตามวันหยุดเทศกาลสะสม</option>
               <option value="holiday">เรียงตามวันหยุดสะสม</option>
               <option value="total">เรียงตาม OT สะสมรวม</option>
               <option value="night">เรียงตามเวรดึกสะสม</option>
@@ -345,6 +369,9 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                 </th>
                 <th className="border-b border-r border-slate-200 px-3 py-2 text-center">
                   เวรวันหยุดสะสม
+                </th>
+                <th className="border-b border-r border-slate-200 px-3 py-2 text-center">
+                  เทศกาลสะสม ★
                 </th>
                 <th className="border-b border-r border-slate-200 px-3 py-2 text-center">
                   เวรดึกสะสม
@@ -382,6 +409,9 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                     </td>
                     <td className="border-b border-r border-slate-200 px-3 py-1.5 text-center font-semibold text-rose-700">
                       {r.holidayOt}
+                    </td>
+                    <td className="border-b border-r border-slate-200 px-3 py-1.5 text-center font-semibold text-amber-700">
+                      {r.festivalOt}
                     </td>
                     <td className="border-b border-r border-slate-200 px-3 py-1.5 text-center font-semibold text-violet-700">
                       {r.nightOt}
