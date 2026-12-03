@@ -58,10 +58,86 @@ export interface MonthSchedule {
 
 export type WarningSeverity = 'error' | 'warning' | 'info';
 
+export type ShiftCategory =
+  | 'NIGHT'
+  | 'MORNING_HOLIDAY'
+  | 'AFTERNOON'
+  | 'OTC'
+  | 'SOT'
+  | 'UOT';
+
+export type CustomRuleType =
+  | 'MAX_OT_PER_MONTH'
+  | 'FORBID_SHIFT'
+  | 'FORBID_WEEKDAY'
+  | 'MAX_CONSECUTIVE_OT'
+  | 'AVOID_PAIR_SAME_SHIFT';
+
+export type RuleTargetScope = 'ALL' | RoleGroup | 'NURSE';
+
+export interface CoreRulesConfig {
+  totalLocks: number;
+  holidayMorningTarget: number;
+  afternoonTarget: number;
+  nightTarget: number;
+  otcTarget: number;
+  sotWorkdayTarget: number;
+  sotHolidayTarget: number;
+  enableUotPairs: boolean;
+  enableLightOtcMonday: boolean;
+  sotPrimaryMaxShifts: number;
+  avoidConsecutiveNight: boolean;
+  avoidNightToHolidayMorning: boolean;
+  checkFairnessSpread: boolean;
+  maxLockOtSpread: number;
+}
+
+export const DEFAULT_CORE_RULES: CoreRulesConfig = {
+  totalLocks: 21,
+  holidayMorningTarget: 6,
+  afternoonTarget: 6,
+  nightTarget: 5,
+  otcTarget: 3,
+  sotWorkdayTarget: 1,
+  sotHolidayTarget: 2,
+  enableUotPairs: true,
+  enableLightOtcMonday: true,
+  sotPrimaryMaxShifts: 6,
+  avoidConsecutiveNight: true,
+  avoidNightToHolidayMorning: true,
+  checkFairnessSpread: true,
+  maxLockOtSpread: 4,
+};
+
+export interface CustomRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  severity: 'error' | 'warning';
+  type: CustomRuleType;
+  targetScope: RuleTargetScope;
+  nurseId?: number;
+  nurseIdB?: number;
+  maxValue?: number;
+  shiftCategory?: ShiftCategory;
+  weekday?: number;
+}
+
+export function getShiftCategory(code: ShiftCode | undefined): ShiftCategory | null {
+  if (!code) return null;
+  if (code === 'ชOT') return 'MORNING_HOLIDAY';
+  if (code === 'บOT' || code === 'ช/บOT') return 'AFTERNOON';
+  if (code === 'ดOT' || code === 'ช/ดOT') return 'NIGHT';
+  if (code === 'OTc' || code === 'ชOTc') return 'OTC';
+  if (code === 'ชSOT' || code === 'บSOT' || code === 'ช/บSOT') return 'SOT';
+  if (code === 'ช/บUOT') return 'UOT';
+  return null;
+}
+
 export interface ValidationWarning {
   id: string;
   severity: WarningSeverity;
-  category: 'staffing' | 'fatigue' | 'leave' | 'fairness';
+  category: 'staffing' | 'fatigue' | 'leave' | 'fairness' | 'custom';
   day?: number;
   nurseId?: number;
   message: string;

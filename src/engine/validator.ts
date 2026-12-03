@@ -1,12 +1,17 @@
-import { getDaysInMonth } from '../data/initialData';
+import { getDaysInMonth, getWeekdayIndex } from '../data/initialData';
 import {
+  type CoreRulesConfig,
+  type CustomRule,
+  DEFAULT_CORE_RULES,
   type DailyCoverage,
   type LeaveRequest,
   type MonthSchedule,
   type Nurse,
   type NurseStats,
   type ShiftCode,
+  THAI_WEEKDAYS,
   type ValidationWarning,
+  getShiftCategory,
   isOtShift,
 } from '../types';
 
@@ -106,55 +111,67 @@ function isHardNight(code: ShiftCode | undefined): boolean {
   return code === 'ดOT' || code === 'ช/ดOT';
 }
 
+function ruleMatchesNurse(rule: CustomRule, nurse: Nurse): boolean {
+  if (!nurse.active) return false;
+  if (rule.targetScope === 'ALL') return true;
+  if (rule.targetScope === 'NURSE') return rule.nurseId === nurse.id;
+  return nurse.roleGroup === rule.targetScope;
+}
+
 export function validateSchedule(
   schedule: MonthSchedule,
   nurses: Nurse[],
-  leaves: LeaveRequest[]
+  leaves: LeaveRequest[],
+  rulesConfig: CoreRulesConfig = DEFAULT_CORE_RULES,
+  customRules: CustomRule[] = []
 ): ValidationWarning[] {
   const warnings: ValidationWarning[] = [];
   const daysInMonth = getDaysInMonth(schedule.yearBE, schedule.month);
   const coverage = computeDailyCoverage(schedule, nurses);
   const stats = computeNurseStats(schedule, nurses);
+  const nurseById = new Map(nurses.map((n) => [n.id, n]));
 
   // 1. Daily staffing checks
   for (const c of coverage) {
-    if (c.isHoliday && c.morningOt < 6) {
+    if (c.isHoliday && c.morningOt < rulesConfig.holidayMorningTarget) {
       warnings.push({
         id: `staff-m-${c.day}`,
         severity: 'error',
         category: 'staffing',
         day: c.day,
-        message: `วันที่ ${c.day} (วันหยุด): เวรเช้า OT มี ${c.morningOt}/6 คน`,
+        message: `วันที่ ${c.day} (วันหยุด): เวรเช้า OT มี ${c.morningOt}/${rulesConfig.holidayMorningTarget} คน`,
       });
     }
-    if (c.afternoonOt < 6) {
+    if (c.afternoonOt < rulesConfig.afternoonTarget) {
       warnings.push({
         id: `staff-a-${c.day}`,
         severity: 'error',
         category: 'staffing',
         day: c.day,
-        message: `วันที่ ${c.day}: เวรบ่าย OT มี ${c.afternoonOt}/6 คน`,
+        message: `วันที่ ${c.day}: เวรบ่าย OT มี ${c.afternoonOt}/${rulesConfig.afternoonTarget} คน`,
       });
     }
-    if (c.nightOt < 5) {
+    if (c.nightOt < rulesConfig.nightTarget) {
       warnings.push({
         id: `staff-n-${c.day}`,
         severity: 'error',
         category: 'staffing',
         day: c.day,
-        message: `วันที่ ${c.day}: เวรดึก OT มี ${c.nightOt}/5 คน`,
+        message: `วันที่ ${c.day}: เวรดึก OT มี ${c.nightOt}/${rulesConfig.nightTarget} คน`,
       });
     }
-    if (c.otc < 3) {
+    if (c.otc < rulesConfig.otcTarget) {
       warnings.push({
         id: `staff-otc-${c.day}`,
         severity: 'warning',
         category: 'staffing',
         day: c.day,
-        message: `วันที่ ${c.day}: เวร OTc มี ${c.otc}/3 คน`,
+        message: `วันที่ ${c.day}: เวร OTc มี ${c.otc}/${rulesConfig.otcTarget} คน`,
       });
     }
-    const targetSot = c.isHoliday ? 2 : 1;
+    const targetSot = c.isHoliday
+      ? rulesConfig.sotHolidayTarget
+      : rulesConfig.sotWorkdayTarget;
     if (c.sot < targetSot) {
       warnings.push({
         id: `staff-sot-${c.day}`,
@@ -166,27 +183,37 @@ export function validateSchedule(
     }
   }
 
-  // 2. Fatigue checks: Night shift followed by morning holiday or another night shift
+  // 2. Fatigue checks
   for (const nurse of nurses) {
     const row = schedule.grid[nurse.id] ?? {};
     for (let d = 1; d < daysInMonth; d++) {
       const today = row[d];
       const tomorrow = row[d + 1];
-      if (isHardNight(today) && (tomorrow === 'ชOT' || isHardNight(tomorrow))) {
+      if (!isHardNight(today)) continue;
+
+      if (rulesConfig.avoidNightToHolidayMorning && tomorrow === 'ชOT') {
         warnings.push({
-          id: `fatigue-${nurse.id}-${d}`,
+          id: `fatigue-m-${nurse.id}-${d}`,
           severity: 'warning',
           category: 'fatigue',
           day: d + 1,
           nurseId: nurse.id,
-          message: `${nurse.shortName} (#${nurse.id}): ลงเวรดึกวันที่ ${d} ต่อด้วย ${tomorrow} วันที่ ${d + 1}`,
+          message: `${nurse.shortName} (#${nurse.id}): ลงเวรดึกวันที่ ${d} ต่อด้วย ชOT วันที่ ${d + 1}`,
+        });
+      } else if (rulesConfig.avoidConsecutiveNight && isHardNight(tomorrow)) {
+        warnings.push({
+          id: `fatigue-n-${nurse.id}-${d}`,
+          severity: 'warning',
+          category: 'fatigue',
+          day: d + 1,
+          nurseId: nurse.id,
+          message: `${nurse.shortName} (#${nurse.id}): ลงเวรดึกติดกันวันที่ ${d} และ ${d + 1}`,
         });
       }
     }
   }
 
   // 3. Leave conflict checks
-  const nurseById = new Map(nurses.map((n) => [n.id, n]));
   for (const lv of leaves) {
     if (lv.yearBE === schedule.yearBE && lv.month === schedule.month) {
       const code = schedule.grid[lv.nurseId]?.[lv.day];
@@ -205,19 +232,113 @@ export function validateSchedule(
   }
 
   // 4. Fairness check within LOCK group
-  const lockOts = nurses
-    .filter((n) => n.active && n.roleGroup === 'LOCK')
-    .map((n) => stats[n.id]?.otCount ?? 0);
-  if (lockOts.length > 0) {
-    const minOt = Math.min(...lockOts);
-    const maxOt = Math.max(...lockOts);
-    if (maxOt - minOt > 4) {
-      warnings.push({
-        id: 'fairness-lock-spread',
-        severity: 'info',
-        category: 'fairness',
-        message: `ความต่างเวร OT ในกลุ่ม 21 ล็อคอยู่ที่ ${minOt}–${maxOt} เวร (ต่างกัน ${maxOt - minOt} เวร)`,
-      });
+  if (rulesConfig.checkFairnessSpread) {
+    const lockOts = nurses
+      .filter((n) => n.active && n.roleGroup === 'LOCK')
+      .map((n) => stats[n.id]?.otCount ?? 0);
+    if (lockOts.length > 0) {
+      const minOt = Math.min(...lockOts);
+      const maxOt = Math.max(...lockOts);
+      if (maxOt - minOt > rulesConfig.maxLockOtSpread) {
+        warnings.push({
+          id: 'fairness-lock-spread',
+          severity: 'info',
+          category: 'fairness',
+          message: `ความต่างเวร OT ในกลุ่มล็อคอยู่ที่ ${minOt}–${maxOt} เวร (ต่างกัน ${maxOt - minOt} เวร, เกินเกณฑ์ ${rulesConfig.maxLockOtSpread} เวร)`,
+        });
+      }
+    }
+  }
+
+  // 5. Evaluate enabled Custom Rules
+  for (const rule of customRules) {
+    if (!rule.enabled) continue;
+
+    if (rule.type === 'AVOID_PAIR_SAME_SHIFT') {
+      if (!rule.nurseId || !rule.nurseIdB) continue;
+      const nA = nurseById.get(rule.nurseId);
+      const nB = nurseById.get(rule.nurseIdB);
+      for (let d = 1; d <= daysInMonth; d++) {
+        const catA = getShiftCategory(schedule.grid[rule.nurseId]?.[d]);
+        const catB = getShiftCategory(schedule.grid[rule.nurseIdB]?.[d]);
+        if (catA && catB && catA === catB) {
+          warnings.push({
+            id: `custom-${rule.id}-${d}`,
+            severity: rule.severity,
+            category: 'custom',
+            day: d,
+            message: `[${rule.name}] วันที่ ${d}: ${nA?.shortName ?? `#${rule.nurseId}`} และ ${nB?.shortName ?? `#${rule.nurseIdB}`} ขึ้นกะเดียวกัน (${schedule.grid[rule.nurseId]?.[d]})`,
+          });
+        }
+      }
+      continue;
+    }
+
+    const matchingNurses = nurses.filter((n) => ruleMatchesNurse(rule, n));
+
+    for (const n of matchingNurses) {
+      if (rule.type === 'MAX_OT_PER_MONTH') {
+        const maxVal = rule.maxValue ?? 99;
+        const count = stats[n.id]?.otCount ?? 0;
+        if (count > maxVal) {
+          warnings.push({
+            id: `custom-${rule.id}-${n.id}`,
+            severity: rule.severity,
+            category: 'custom',
+            nurseId: n.id,
+            message: `[${rule.name}] ${n.shortName} (#${n.id}) มีเวร OT ${count} เวร (เกินกำหนด ${maxVal} เวร)`,
+          });
+        }
+      } else if (rule.type === 'FORBID_SHIFT') {
+        for (let d = 1; d <= daysInMonth; d++) {
+          const code = schedule.grid[n.id]?.[d];
+          if (rule.shiftCategory && getShiftCategory(code) === rule.shiftCategory) {
+            warnings.push({
+              id: `custom-${rule.id}-${n.id}-${d}`,
+              severity: rule.severity,
+              category: 'custom',
+              day: d,
+              nurseId: n.id,
+              message: `[${rule.name}] ${n.shortName} (#${n.id}) วันที่ ${d} มีเวรต้องห้าม (${code})`,
+            });
+          }
+        }
+      } else if (rule.type === 'FORBID_WEEKDAY') {
+        for (let d = 1; d <= daysInMonth; d++) {
+          const code = schedule.grid[n.id]?.[d];
+          const dow = getWeekdayIndex(schedule.yearBE, schedule.month, d);
+          if (isOtShift(code) && rule.weekday !== undefined && dow === rule.weekday) {
+            warnings.push({
+              id: `custom-${rule.id}-${n.id}-${d}`,
+              severity: rule.severity,
+              category: 'custom',
+              day: d,
+              nurseId: n.id,
+              message: `[${rule.name}] ${n.shortName} (#${n.id}) มีเวร OT วัน${THAI_WEEKDAYS[dow]}ที่ ${d} (${code})`,
+            });
+          }
+        }
+      } else if (rule.type === 'MAX_CONSECUTIVE_OT') {
+        const maxStreak = rule.maxValue ?? 99;
+        let streak = 0;
+        for (let d = 1; d <= daysInMonth; d++) {
+          if (isOtShift(schedule.grid[n.id]?.[d])) {
+            streak++;
+            if (streak === maxStreak + 1) {
+              warnings.push({
+                id: `custom-${rule.id}-${n.id}-${d}`,
+                severity: rule.severity,
+                category: 'custom',
+                day: d,
+                nurseId: n.id,
+                message: `[${rule.name}] ${n.shortName} (#${n.id}) ขึ้น OT ติดต่อกันเกิน ${maxStreak} วัน (ถึงวันที่ ${d})`,
+              });
+            }
+          } else {
+            streak = 0;
+          }
+        }
+      }
     }
   }
 

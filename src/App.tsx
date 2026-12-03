@@ -6,6 +6,7 @@ import {
   CalendarDays,
   Download,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Users,
 } from 'lucide-react';
@@ -19,6 +20,9 @@ import {
 import { generateSchedule } from './engine/scheduler';
 import { validateSchedule } from './engine/validator';
 import {
+  type CoreRulesConfig,
+  type CustomRule,
+  DEFAULT_CORE_RULES,
   type LeaveRequest,
   type LockTransfer,
   type MonthSchedule,
@@ -31,8 +35,9 @@ import { ScheduleGrid } from './components/ScheduleGrid';
 import { LockBookView } from './components/LockBookView';
 import { NurseManager } from './components/NurseManager';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
+import { RuleManager } from './components/RuleManager';
 
-type ActiveTab = 'grid' | 'lockbook' | 'nurses' | 'analytics';
+type ActiveTab = 'grid' | 'lockbook' | 'nurses' | 'rules' | 'analytics';
 
 const STORAGE_KEY = 'or-nurse-scheduler-v1';
 
@@ -40,6 +45,8 @@ interface PersistedState {
   nurses: Nurse[];
   leaves: LeaveRequest[];
   transfers: LockTransfer[];
+  rulesConfig: CoreRulesConfig;
+  customRules: CustomRule[];
   schedules: Record<string, MonthSchedule>;
   yearBE: number;
   month: number;
@@ -61,12 +68,16 @@ function buildInitialState(): PersistedState {
     nurses: INITIAL_NURSES,
     leaves: INITIAL_LEAVES,
     transfers: INITIAL_TRANSFERS,
+    rulesConfig: DEFAULT_CORE_RULES,
+    customRules: [],
   });
 
   return {
     nurses: INITIAL_NURSES,
     leaves: INITIAL_LEAVES,
     transfers: INITIAL_TRANSFERS,
+    rulesConfig: DEFAULT_CORE_RULES,
+    customRules: [],
     schedules: {
       [makeKey(defaultYear, defaultMonth)]: schedule,
     },
@@ -79,9 +90,18 @@ function loadPersistedState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return buildInitialState();
-    const parsed = JSON.parse(raw) as PersistedState;
+    const parsed = JSON.parse(raw) as Partial<PersistedState>;
     if (!parsed.nurses || !parsed.schedules) return buildInitialState();
-    return parsed;
+    return {
+      nurses: parsed.nurses,
+      leaves: parsed.leaves ?? INITIAL_LEAVES,
+      transfers: parsed.transfers ?? INITIAL_TRANSFERS,
+      rulesConfig: { ...DEFAULT_CORE_RULES, ...(parsed.rulesConfig ?? {}) },
+      customRules: parsed.customRules ?? [],
+      schedules: parsed.schedules,
+      yearBE: parsed.yearBE ?? 2569,
+      month: parsed.month ?? 12,
+    };
   } catch {
     return buildInitialState();
   }
@@ -107,7 +127,6 @@ export function App() {
     const existing = state.schedules[currentKey];
     if (existing) return existing;
 
-    // Infer startLockId from previous month if available
     const prevMonth = state.month === 1 ? 12 : state.month - 1;
     const prevYear = state.month === 1 ? state.yearBE - 1 : state.yearBE;
     const prevSchedule = state.schedules[makeKey(prevYear, prevMonth)];
@@ -121,6 +140,8 @@ export function App() {
         nurses: state.nurses,
         leaves: state.leaves,
         transfers: state.transfers,
+        rulesConfig: state.rulesConfig,
+        customRules: state.customRules,
       });
       inferredStartLock = prevRes.nextStartLockId;
     }
@@ -133,17 +154,31 @@ export function App() {
       nurses: state.nurses,
       leaves: state.leaves,
       transfers: state.transfers,
+      rulesConfig: state.rulesConfig,
+      customRules: state.customRules,
     }).schedule;
   }, [state, currentKey]);
 
   const warnings = useMemo(
-    () => validateSchedule(currentSchedule, state.nurses, state.leaves),
-    [currentSchedule, state.nurses, state.leaves]
+    () =>
+      validateSchedule(
+        currentSchedule,
+        state.nurses,
+        state.leaves,
+        state.rulesConfig,
+        state.customRules
+      ),
+    [currentSchedule, state.nurses, state.leaves, state.rulesConfig, state.customRules]
   );
 
   const errorCount = useMemo(
     () => warnings.filter((w) => w.severity === 'error').length,
     [warnings]
+  );
+
+  const enabledCustomRuleCount = useMemo(
+    () => state.customRules.filter((r) => r.enabled).length,
+    [state.customRules]
   );
 
   const saveCurrentSchedule = (updated: MonthSchedule) => {
@@ -165,6 +200,8 @@ export function App() {
       nurses: state.nurses,
       leaves: state.leaves,
       transfers: state.transfers,
+      rulesConfig: state.rulesConfig,
+      customRules: state.customRules,
     });
     saveCurrentSchedule(schedule);
   };
@@ -176,7 +213,6 @@ export function App() {
         return { ...prev, yearBE: nextYearBE, month: nextMonth };
       }
 
-      // Compute starting lock from previous month if present
       const pMonth = nextMonth === 1 ? 12 : nextMonth - 1;
       const pYear = nextMonth === 1 ? nextYearBE - 1 : nextYearBE;
       const pSched = prev.schedules[makeKey(pYear, pMonth)];
@@ -190,6 +226,8 @@ export function App() {
           nurses: prev.nurses,
           leaves: prev.leaves,
           transfers: prev.transfers,
+          rulesConfig: prev.rulesConfig,
+          customRules: prev.customRules,
         }).nextStartLockId;
       }
 
@@ -201,6 +239,8 @@ export function App() {
         nurses: prev.nurses,
         leaves: prev.leaves,
         transfers: prev.transfers,
+        rulesConfig: prev.rulesConfig,
+        customRules: prev.customRules,
       }).schedule;
 
       return {
@@ -285,6 +325,36 @@ export function App() {
     }));
   };
 
+  const handleUpdateCoreRules = (next: CoreRulesConfig) => {
+    setState((prev) => ({ ...prev, rulesConfig: next }));
+  };
+
+  const handleResetCoreRules = () => {
+    setState((prev) => ({ ...prev, rulesConfig: DEFAULT_CORE_RULES }));
+  };
+
+  const handleAddCustomRule = (rule: Omit<CustomRule, 'id'>) => {
+    const id = `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setState((prev) => ({
+      ...prev,
+      customRules: [...prev.customRules, { ...rule, id }],
+    }));
+  };
+
+  const handleUpdateCustomRule = (id: string, patch: Partial<CustomRule>) => {
+    setState((prev) => ({
+      ...prev,
+      customRules: prev.customRules.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    }));
+  };
+
+  const handleDeleteCustomRule = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      customRules: prev.customRules.filter((r) => r.id !== id),
+    }));
+  };
+
   const handleExportExcel = async () => {
     try {
       setIsExporting(true);
@@ -297,7 +367,7 @@ export function App() {
   const handleResetAll = () => {
     if (
       window.confirm(
-        'ต้องการรีเซ็ตข้อมูลพยาบาล ล็อคทีม และตารางเวรกลับเป็นค่าเริ่มต้นใช่หรือไม่?'
+        'ต้องการรีเซ็ตข้อมูลพยาบาล ล็อคทีม กฎทั้งหมด และตารางเวรกลับเป็นค่าเริ่มต้นใช่หรือไม่?'
       )
     ) {
       const fresh = buildInitialState();
@@ -306,6 +376,7 @@ export function App() {
   };
 
   const daysInMonth = getDaysInMonth(state.yearBE, state.month);
+  const totalLocks = Math.max(1, state.rulesConfig.totalLocks || 21);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
@@ -326,8 +397,8 @@ export function App() {
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                พยาบาล {state.nurses.length} คน · 21 ล็อคทีม · {daysInMonth} วัน (ราชการ{' '}
-                {daysInMonth - currentSchedule.holidays.length} / หยุด{' '}
+                พยาบาล {state.nurses.length} คน · {totalLocks} ล็อคทีม · {daysInMonth} วัน
+                (ราชการ {daysInMonth - currentSchedule.holidays.length} / หยุด{' '}
                 {currentSchedule.holidays.length})
               </p>
             </div>
@@ -372,7 +443,7 @@ export function App() {
                 onChange={(e) => handleAutoGenerate(Number(e.target.value))}
                 className="px-1.5 py-0.5 text-xs font-semibold bg-white rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500"
               >
-                {Array.from({ length: 21 }, (_, i) => i + 1).map((lid) => (
+                {Array.from({ length: totalLocks }, (_, i) => i + 1).map((lid) => (
                   <option key={lid} value={lid}>
                     ล็อค {lid}
                   </option>
@@ -418,6 +489,7 @@ export function App() {
               { id: 'grid', label: 'ตารางเวร (แบบ คต.2)', icon: CalendarDays },
               { id: 'lockbook', label: 'สมุดล็อคทีม (21 ล็อค)', icon: BookOpen },
               { id: 'nurses', label: 'พยาบาล & วันลา', icon: Users },
+              { id: 'rules', label: 'ตั้งค่ากฎ', icon: SlidersHorizontal },
               { id: 'analytics', label: 'สรุปภาระงาน & ตรวจกฎ', icon: BarChart3 },
             ] as const
           ).map((tab) => {
@@ -435,6 +507,11 @@ export function App() {
               >
                 <Icon className="w-4 h-4" />
                 <span>{tab.label}</span>
+                {tab.id === 'rules' && enabledCustomRuleCount > 0 && (
+                  <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-teal-100 text-teal-800">
+                    {enabledCustomRuleCount}
+                  </span>
+                )}
                 {tab.id === 'analytics' && warnings.length > 0 && (
                   <span
                     className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold inline-flex items-center gap-0.5 ${
@@ -459,6 +536,7 @@ export function App() {
           <ScheduleGrid
             schedule={currentSchedule}
             nurses={state.nurses}
+            rulesConfig={state.rulesConfig}
             onCellChange={handleCellChange}
             onToggleHoliday={handleToggleHoliday}
           />
@@ -480,6 +558,23 @@ export function App() {
             onRemoveLeave={handleRemoveLeave}
             onAddTransfer={handleAddTransfer}
             onRemoveTransfer={handleRemoveTransfer}
+          />
+        )}
+
+        {activeTab === 'rules' && (
+          <RuleManager
+            rulesConfig={state.rulesConfig}
+            customRules={state.customRules}
+            nurses={state.nurses}
+            onUpdateCoreRules={handleUpdateCoreRules}
+            onResetCoreRules={handleResetCoreRules}
+            onAddCustomRule={handleAddCustomRule}
+            onUpdateCustomRule={handleUpdateCustomRule}
+            onDeleteCustomRule={handleDeleteCustomRule}
+            onApplyAndRegenerate={() => {
+              handleAutoGenerate();
+              setActiveTab('grid');
+            }}
           />
         )}
 

@@ -3,6 +3,8 @@ import { CalendarOff, Search, X } from 'lucide-react';
 import { getDaysInMonth, getWeekdayIndex } from '../data/initialData';
 import {
   ALL_SHIFT_CODES,
+  type CoreRulesConfig,
+  DEFAULT_CORE_RULES,
   type MonthSchedule,
   type Nurse,
   type ShiftCode,
@@ -16,6 +18,7 @@ export type FilterKey = 'ALL' | 'LOCK' | 'OTC' | 'UOT' | 'SOT' | 'NO_OT';
 interface ScheduleGridProps {
   schedule: MonthSchedule;
   nurses: Nurse[];
+  rulesConfig?: CoreRulesConfig;
   onCellChange: (nurseId: number, day: number, shift: ShiftCode) => void;
   onToggleHoliday: (day: number) => void;
 }
@@ -23,6 +26,7 @@ interface ScheduleGridProps {
 export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
   schedule,
   nurses,
+  rulesConfig = DEFAULT_CORE_RULES,
   onCellChange,
   onToggleHoliday,
 }) => {
@@ -315,27 +319,28 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
               {(
                 [
                   {
-                    label: 'เช้า OT (หยุด 6)',
+                    label: `เช้า OT (หยุด ${rulesConfig.holidayMorningTarget})`,
                     getValue: (c: (typeof coverage)[number]) => c.morningOt,
-                    getTarget: (c: (typeof coverage)[number]) => (c.isHoliday ? 6 : 0),
+                    getTarget: (c: (typeof coverage)[number]) =>
+                      c.isHoliday ? rulesConfig.holidayMorningTarget : 0,
                     bg: 'text-sky-700',
                   },
                   {
-                    label: 'บ่าย OT (6)',
+                    label: `บ่าย OT (${rulesConfig.afternoonTarget})`,
                     getValue: (c: (typeof coverage)[number]) => c.afternoonOt,
-                    getTarget: () => 6,
+                    getTarget: () => rulesConfig.afternoonTarget,
                     bg: 'text-amber-700',
                   },
                   {
-                    label: 'ดึก OT (5)',
+                    label: `ดึก OT (${rulesConfig.nightTarget})`,
                     getValue: (c: (typeof coverage)[number]) => c.nightOt,
-                    getTarget: () => 5,
+                    getTarget: () => rulesConfig.nightTarget,
                     bg: 'text-violet-700',
                   },
                   {
-                    label: 'OTc (3+)',
+                    label: `OTc (${rulesConfig.otcTarget}+)`,
                     getValue: (c: (typeof coverage)[number]) => c.otc,
-                    getTarget: () => 3,
+                    getTarget: () => rulesConfig.otcTarget,
                     bg: 'text-emerald-700',
                   },
                   {
@@ -345,9 +350,12 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                     bg: 'text-pink-700',
                   },
                   {
-                    label: 'SOT (1/2)',
+                    label: `SOT (${rulesConfig.sotWorkdayTarget}/${rulesConfig.sotHolidayTarget})`,
                     getValue: (c: (typeof coverage)[number]) => c.sot,
-                    getTarget: (c: (typeof coverage)[number]) => (c.isHoliday ? 2 : 1),
+                    getTarget: (c: (typeof coverage)[number]) =>
+                      c.isHoliday
+                        ? rulesConfig.sotHolidayTarget
+                        : rulesConfig.sotWorkdayTarget,
                     bg: 'text-orange-700',
                   },
                 ] as const
