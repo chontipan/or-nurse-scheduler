@@ -306,6 +306,46 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
             ))}
           </div>
         </div>
+
+        {/* OT Rates */}
+        <div>
+          <h3 className="text-xs font-bold text-slate-700 mb-2">
+            3. เรตค่าตอบแทน OT (บาท / เวร)
+          </h3>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {(
+              [
+                ['standard', 'OT ทั่วไป (เช้า/บ่าย/ดึก)'],
+                ['otc', 'เวร OTc / ชOTc'],
+                ['uot', 'เวรบ่ายพิเศษ (ช/บUOT)'],
+                ['sot', 'เวรซับซ้อน (SOT)'],
+              ] as [keyof CoreRulesConfig['otRates'], string][]
+            ).map(([key, label]) => (
+              <label
+                key={key}
+                className="block p-2.5 rounded-lg border border-slate-200 bg-emerald-50/40"
+              >
+                <span className="block text-[11px] text-slate-600 mb-1">{label}</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={50}
+                  value={rulesConfig.otRates?.[key] ?? 750}
+                  onChange={(e) =>
+                    onUpdateCoreRules({
+                      ...rulesConfig,
+                      otRates: {
+                        ...(rulesConfig.otRates ?? DEFAULT_CORE_RULES.otRates),
+                        [key]: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    })
+                  }
+                  className="w-full px-2 py-1 text-sm font-semibold text-emerald-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Right: Section B — Custom Rules (Add / Edit / Toggle / Delete) */}

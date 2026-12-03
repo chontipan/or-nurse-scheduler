@@ -9,10 +9,13 @@ import {
 } from 'lucide-react';
 import { getDaysInMonth, getFestivalHolidays } from '../data/initialData';
 import {
+  type CoreRulesConfig,
+  DEFAULT_CORE_RULES,
   type MonthSchedule,
   type Nurse,
   THAI_MONTHS,
   type ValidationWarning,
+  getShiftRate,
   isOtShift,
 } from '../types';
 import { computeNurseStats } from '../engine/validator';
@@ -23,6 +26,8 @@ interface AnalyticsPanelProps {
   allSchedules: Record<string, MonthSchedule>;
   nurses: Nurse[];
   warnings: ValidationWarning[];
+  rulesConfig?: CoreRulesConfig;
+  viewMode?: 'plan' | 'actual';
 }
 
 export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
@@ -30,11 +35,23 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   allSchedules,
   nurses,
   warnings,
+  rulesConfig = DEFAULT_CORE_RULES,
+  viewMode = 'plan',
 }) => {
   const [sortBy, setSortBy] = useState<'total' | 'holiday' | 'festival' | 'night' | 'id'>(
     'festival'
   );
-  const stats = useMemo(() => computeNurseStats(schedule, nurses), [schedule, nurses]);
+  const effectiveSchedule = useMemo(() => {
+    if (viewMode === 'actual' && schedule.actualGrid) {
+      return { ...schedule, grid: schedule.actualGrid };
+    }
+    return schedule;
+  }, [schedule, viewMode]);
+
+  const stats = useMemo(
+    () => computeNurseStats(effectiveSchedule, nurses),
+    [effectiveSchedule, nurses]
+  );
 
   const summary = useMemo(() => {
     const otNurses = nurses.filter((n) => n.active && n.roleGroup !== 'NO_OT');
@@ -45,15 +62,27 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
     const lockMin = lockOts.length > 0 ? Math.min(...lockOts) : 0;
     const lockMax = lockOts.length > 0 ? Math.max(...lockOts) : 0;
     const errorCount = warnings.filter((w) => w.severity === 'error').length;
+
+    const daysInM = getDaysInMonth(effectiveSchedule.yearBE, effectiveSchedule.month);
+    let totalBudgetBaht = 0;
+    for (const n of nurses) {
+      const row = effectiveSchedule.grid[n.id];
+      if (!row) continue;
+      for (let d = 1; d <= daysInM; d++) {
+        totalBudgetBaht += getShiftRate(row[d], rulesConfig.otRates);
+      }
+    }
+
     return {
       totalOt,
+      totalBudgetBaht,
       otNurseCount: otNurses.length,
       avgOt,
       lockMin,
       lockMax,
       errorCount,
     };
-  }, [nurses, stats, warnings]);
+  }, [nurses, stats, warnings, effectiveSchedule, rulesConfig.otRates]);
 
   const maxOtInDept = useMemo(() => {
     const vals = Object.values(stats).map((s) => s.otCount);
@@ -89,6 +118,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
         let holidayOt = 0;
         let festivalOt = 0;
         let nightOt = 0;
+        let totalBaht = 0;
         for (const sched of ordered) {
           const daysInM = getDaysInMonth(sched.yearBE, sched.month);
           const holSet = new Set(sched.holidays);
@@ -101,6 +131,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
             const code = row[d];
             if (!isOtShift(code)) continue;
             totalOt++;
+            totalBaht += getShiftRate(code, rulesConfig.otRates);
             if (holSet.has(d)) holidayOt++;
             if (festSet.has(d)) festivalOt++;
             if (code === 'ดOT' || code === 'ช/ดOT') nightOt++;
@@ -112,6 +143,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
           holidayOt,
           festivalOt,
           nightOt,
+          totalBaht,
           avgPerMonth: monthCount > 0 ? totalOt / monthCount : 0,
         };
       });
@@ -158,7 +190,10 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
             {summary.totalOt} <span className="text-sm font-normal text-slate-500">เวร</span>
           </div>
           <div className="text-[11px] text-slate-400 mt-1">
-            คิดเป็น {(summary.totalOt * 8).toLocaleString()} ชั่วโมง OT
+            {(summary.totalOt * 8).toLocaleString()} ชม. · งบประมาณ{' '}
+            <span className="font-semibold text-emerald-700">
+              {summary.totalBudgetBaht.toLocaleString()} บาท
+            </span>
           </div>
         </div>
 
@@ -376,6 +411,9 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                 <th className="border-b border-r border-slate-200 px-3 py-2 text-center">
                   เวรดึกสะสม
                 </th>
+                <th className="border-b border-r border-slate-200 px-3 py-2 text-center">
+                  งบประมาณสะสม (บ.)
+                </th>
                 <th className="border-b border-slate-200 px-3 py-2 text-center">
                   เฉลี่ย / เดือน
                 </th>
@@ -415,6 +453,9 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                     </td>
                     <td className="border-b border-r border-slate-200 px-3 py-1.5 text-center font-semibold text-violet-700">
                       {r.nightOt}
+                    </td>
+                    <td className="border-b border-r border-slate-200 px-3 py-1.5 text-center font-semibold text-emerald-700">
+                      {r.totalBaht.toLocaleString()}
                     </td>
                     <td className="border-b border-slate-200 px-3 py-1.5 text-center text-slate-600">
                       {r.avgPerMonth.toFixed(1)}

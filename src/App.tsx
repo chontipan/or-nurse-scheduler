@@ -36,6 +36,7 @@ import {
   type MonthSchedule,
   type Nurse,
   type ShiftCode,
+  type SwapLog,
   THAI_MONTHS,
 } from './types';
 import { exportScheduleToExcel } from './utils/exportExcel';
@@ -49,6 +50,7 @@ import { LockBookView } from './components/LockBookView';
 import { NurseManager } from './components/NurseManager';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { RuleManager } from './components/RuleManager';
+import { PersonalCalendarModal } from './components/PersonalCalendarModal';
 
 type ActiveTab = 'grid' | 'lockbook' | 'nurses' | 'rules' | 'analytics';
 
@@ -110,7 +112,14 @@ function loadPersistedState(): PersistedState {
       nurses: parsed.nurses,
       leaves: parsed.leaves ?? INITIAL_LEAVES,
       transfers: parsed.transfers ?? INITIAL_TRANSFERS,
-      rulesConfig: { ...DEFAULT_CORE_RULES, ...(parsed.rulesConfig ?? {}) },
+      rulesConfig: {
+        ...DEFAULT_CORE_RULES,
+        ...(parsed.rulesConfig ?? {}),
+        otRates: {
+          ...DEFAULT_CORE_RULES.otRates,
+          ...(parsed.rulesConfig?.otRates ?? {}),
+        },
+      },
       customRules: parsed.customRules ?? [],
       schedules: parsed.schedules,
       yearBE: parsed.yearBE ?? 2569,
@@ -124,6 +133,10 @@ function loadPersistedState(): PersistedState {
 export function App() {
   const [state, setState] = useState<PersistedState>(() => loadPersistedState());
   const [activeTab, setActiveTab] = useState<ActiveTab>('grid');
+  const [viewMode, setViewMode] = useState<'plan' | 'actual'>('plan');
+  const [personalCalendarNurseId, setPersonalCalendarNurseId] = useState<number | null>(
+    null
+  );
   const [isExporting, setIsExporting] = useState(false);
   const [rolloutCount, setRolloutCount] = useState<number>(6);
   const [statusBanner, setStatusBanner] = useState<{
@@ -478,7 +491,30 @@ export function App() {
     });
   };
 
+  const cloneGrid = (
+    src: Record<number, Record<number, ShiftCode>>
+  ): Record<number, Record<number, ShiftCode>> => {
+    const out: Record<number, Record<number, ShiftCode>> = {};
+    for (const [k, row] of Object.entries(src)) {
+      out[Number(k)] = { ...row };
+    }
+    return out;
+  };
+
   const handleCellChange = (nurseId: number, day: number, shift: ShiftCode) => {
+    if (viewMode === 'actual') {
+      const baseActual = currentSchedule.actualGrid ?? cloneGrid(currentSchedule.grid);
+      const nextActual = {
+        ...baseActual,
+        [nurseId]: {
+          ...(baseActual[nurseId] ?? {}),
+          [day]: shift,
+        },
+      };
+      saveCurrentSchedule({ ...currentSchedule, actualGrid: nextActual });
+      return;
+    }
+
     const nextGrid = {
       ...currentSchedule.grid,
       [nurseId]: {
@@ -487,6 +523,65 @@ export function App() {
       },
     };
     saveCurrentSchedule({ ...currentSchedule, grid: nextGrid });
+  };
+
+  const handleSwapShift = (nurseAId: number, nurseBId: number, day: number) => {
+    const source =
+      viewMode === 'actual'
+        ? currentSchedule.actualGrid ?? cloneGrid(currentSchedule.grid)
+        : currentSchedule.grid;
+
+    const shiftA = source[nurseAId]?.[day] ?? 'ช';
+    const shiftB = source[nurseBId]?.[day] ?? 'ช';
+    const nextTarget = {
+      ...source,
+      [nurseAId]: { ...(source[nurseAId] ?? {}), [day]: shiftB },
+      [nurseBId]: { ...(source[nurseBId] ?? {}), [day]: shiftA },
+    };
+
+    const newLog: SwapLog = {
+      id: `swap-${Date.now()}`,
+      day,
+      nurseAId,
+      nurseBId,
+      shiftA,
+      shiftB,
+      mode: viewMode,
+      timestamp: new Date().toISOString(),
+    };
+    const nextLogs = [...(currentSchedule.swapLogs ?? []), newLog];
+
+    if (viewMode === 'actual') {
+      saveCurrentSchedule({
+        ...currentSchedule,
+        actualGrid: nextTarget,
+        swapLogs: nextLogs,
+      });
+    } else {
+      saveCurrentSchedule({
+        ...currentSchedule,
+        grid: nextTarget,
+        swapLogs: nextLogs,
+      });
+    }
+
+    const nA = state.nurses.find((n) => n.id === nurseAId)?.shortName ?? `#${nurseAId}`;
+    const nB = state.nurses.find((n) => n.id === nurseBId)?.shortName ?? `#${nurseBId}`;
+    setStatusBanner({
+      type: 'success',
+      text: `แลกเวรวันที่ ${day} (${viewMode === 'actual' ? 'ปฏิบัติงานจริง' : 'แผนเวร'}): ${nA} (${shiftA}) ↔ ${nB} (${shiftB})`,
+    });
+  };
+
+  const handleResetActualFromPlan = () => {
+    saveCurrentSchedule({
+      ...currentSchedule,
+      actualGrid: cloneGrid(currentSchedule.grid),
+    });
+    setStatusBanner({
+      type: 'success',
+      text: 'คัดลอกตารางแผนเวรมาเป็นตารางปฏิบัติงานจริงเรียบร้อย',
+    });
   };
 
   const handleToggleHoliday = (day: number) => {
@@ -519,6 +614,38 @@ export function App() {
       ...prev,
       nurses: prev.nurses.map((n) => (n.id === id ? { ...n, ...patch } : n)),
     }));
+  };
+
+  const handleAddNurse = (nurse: Omit<Nurse, 'id'>) => {
+    const nextId =
+      state.nurses.length > 0
+        ? Math.max(...state.nurses.map((n) => n.id)) + 1
+        : 1;
+    const newNurse: Nurse = { ...nurse, id: nextId };
+    setState((prev) => ({
+      ...prev,
+      nurses: [...prev.nurses, newNurse],
+    }));
+    setStatusBanner({
+      type: 'success',
+      text: `เพิ่มพยาบาลใหม่ #${nextId} ${nurse.name} เรียบร้อย (กด "จัดเวรใหม่" เพื่อคำนวณตาราง)`,
+    });
+  };
+
+  const handleDeleteNurse = (id: number) => {
+    const target = state.nurses.find((n) => n.id === id);
+    setState((prev) => ({
+      ...prev,
+      nurses: prev.nurses.filter((n) => n.id !== id),
+      leaves: prev.leaves.filter((l) => l.nurseId !== id),
+      transfers: prev.transfers.filter((t) => t.nurseId !== id),
+    }));
+    if (target) {
+      setStatusBanner({
+        type: 'success',
+        text: `ลบ #${id} ${target.name} ออกจากรายชื่อแล้ว`,
+      });
+    }
   };
 
   const handleAddLeave = (leave: Omit<LeaveRequest, 'id'>) => {
@@ -971,7 +1098,12 @@ export function App() {
             schedule={currentSchedule}
             nurses={state.nurses}
             rulesConfig={state.rulesConfig}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
             onCellChange={handleCellChange}
+            onSwapShift={handleSwapShift}
+            onResetActualFromPlan={handleResetActualFromPlan}
+            onOpenPersonalCalendar={(id) => setPersonalCalendarNurseId(id)}
             onToggleHoliday={handleToggleHoliday}
           />
         )}
@@ -988,6 +1120,8 @@ export function App() {
             yearBE={state.yearBE}
             month={state.month}
             onUpdateNurse={handleUpdateNurse}
+            onAddNurse={handleAddNurse}
+            onDeleteNurse={handleDeleteNurse}
             onAddLeave={handleAddLeave}
             onRemoveLeave={handleRemoveLeave}
             onAddTransfer={handleAddTransfer}
@@ -1018,9 +1152,23 @@ export function App() {
             allSchedules={state.schedules}
             nurses={state.nurses}
             warnings={warnings}
+            rulesConfig={state.rulesConfig}
+            viewMode={viewMode}
           />
         )}
       </main>
+
+      {personalCalendarNurseId !== null && (
+        <PersonalCalendarModal
+          nurseId={personalCalendarNurseId}
+          nurses={state.nurses}
+          schedule={currentSchedule}
+          viewMode={viewMode}
+          rulesConfig={state.rulesConfig}
+          onSelectNurse={(id) => setPersonalCalendarNurseId(id)}
+          onClose={() => setPersonalCalendarNurseId(null)}
+        />
+      )}
     </div>
   );
 }

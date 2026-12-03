@@ -151,6 +151,9 @@ function buildWorksheet(
 
       if (mode === 'standard') {
         code = isHol ? '0' : 'ช';
+      } else if (mode === 'actual') {
+        const sourceGrid = schedule.actualGrid ?? schedule.grid;
+        code = sourceGrid[nurse.id]?.[d] ?? (isHol ? '0' : 'ช');
       } else {
         code = schedule.grid[nurse.id]?.[d] ?? (isHol ? '0' : 'ช');
       }

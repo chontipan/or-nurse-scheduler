@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRightLeft, CalendarX2, Plus, Search, Trash2, Users } from 'lucide-react';
+import { ArrowRightLeft, CalendarX2, Plus, Search, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { getDaysInMonth } from '../data/initialData';
 import {
   type LeaveRequest,
@@ -16,6 +16,8 @@ interface NurseManagerProps {
   yearBE: number;
   month: number;
   onUpdateNurse: (id: number, patch: Partial<Nurse>) => void;
+  onAddNurse: (nurse: Omit<Nurse, 'id'>) => void;
+  onDeleteNurse: (id: number) => void;
   onAddLeave: (leave: Omit<LeaveRequest, 'id'>) => void;
   onRemoveLeave: (id: string) => void;
   onAddTransfer: (transfer: Omit<LockTransfer, 'id'>) => void;
@@ -29,6 +31,8 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
   yearBE,
   month,
   onUpdateNurse,
+  onAddNurse,
+  onDeleteNurse,
   onAddLeave,
   onRemoveLeave,
   onAddTransfer,
@@ -36,6 +40,12 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState<RoleGroup | 'ALL'>('ALL');
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newShortName, setNewShortName] = useState('');
+  const [newPosition, setNewPosition] = useState('พยาบาลวิชาชีพปฏิบัติการ');
+  const [newRoleGroup, setNewRoleGroup] = useState<RoleGroup>('LOCK');
+  const [newLockId, setNewLockId] = useState<number>(1);
 
   const daysInMonth = getDaysInMonth(yearBE, month);
   const [leaveNurseId, setLeaveNurseId] = useState<number>(nurses[0]?.id ?? 1);
@@ -103,9 +113,36 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
     });
   };
 
+  const handleAddNurseSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newName.trim();
+    if (!cleanName) return;
+    const derivedShort =
+      newShortName.trim() ||
+      cleanName
+        .replace(/^(นางสาว|น\.ส\.|นาง|นาย|ว่าที่ร้อยตรีหญิง)\s*/i, '')
+        .split(/\s+/)[0] ||
+      cleanName;
+
+    onAddNurse({
+      name: cleanName,
+      shortName: derivedShort,
+      position: newPosition.trim() || 'พยาบาลวิชาชีพ',
+      roleGroup: newRoleGroup,
+      lockId: newRoleGroup === 'LOCK' ? newLockId : null,
+      uotPairId: null,
+      canDoSot: newRoleGroup === 'SOT',
+      canDoOtc: newRoleGroup === 'OTC',
+      active: true,
+    });
+    setNewName('');
+    setNewShortName('');
+    setShowAddForm(false);
+  };
+
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-      {/* Left: 85 Nurses Table */}
+      {/* Left: Nurses Table */}
       <div className="xl:col-span-8 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -116,6 +153,14 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAddForm((prev) => !prev)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700 cursor-pointer"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>+ เพิ่มพยาบาลใหม่</span>
+            </button>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
@@ -140,6 +185,88 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
           </div>
         </div>
 
+        {showAddForm && (
+          <form
+            onSubmit={handleAddNurseSubmit}
+            className="p-3 bg-teal-50/70 border-b border-teal-200 grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs items-end"
+          >
+            <div className="sm:col-span-2">
+              <label className="block text-slate-600 mb-1">ชื่อ - นามสกุล *</label>
+              <input
+                type="text"
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="เช่น น.ส.สมหญิง ใจดี"
+                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-600 mb-1">ชื่อย่อ</label>
+              <input
+                type="text"
+                value={newShortName}
+                onChange={(e) => setNewShortName(e.target.value)}
+                placeholder="อัตโนมัติ"
+                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-600 mb-1">กลุ่มงาน OT</label>
+              <select
+                value={newRoleGroup}
+                onChange={(e) => setNewRoleGroup(e.target.value as RoleGroup)}
+                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="LOCK">21 ล็อค</option>
+                <option value="OTC">OTc</option>
+                <option value="SOT">SOT</option>
+                <option value="NO_OT">ไม่ขึ้น OT</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-slate-600 mb-1">
+                {newRoleGroup === 'LOCK' ? 'ล็อคทีม' : 'ตำแหน่ง'}
+              </label>
+              {newRoleGroup === 'LOCK' ? (
+                <select
+                  value={newLockId}
+                  onChange={(e) => setNewLockId(Number(e.target.value))}
+                  className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                >
+                  {Array.from({ length: 21 }, (_, i) => i + 1).map((lid) => (
+                    <option key={lid} value={lid}>
+                      ล็อค {lid}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={newPosition}
+                  onChange={(e) => setNewPosition(e.target.value)}
+                  className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                />
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="submit"
+                className="flex-1 px-3 py-1.5 rounded-lg bg-teal-600 text-white font-semibold hover:bg-teal-700 cursor-pointer"
+              >
+                เพิ่ม
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </form>
+        )}
+
         <div className="overflow-auto max-h-[68vh] custom-scrollbar">
           <table className="w-full border-collapse text-xs">
             <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
@@ -162,8 +289,11 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
                 <th className="border-b border-r border-slate-200 px-2 py-2 text-center">
                   ช่วย SOT
                 </th>
-                <th className="border-b border-slate-200 px-2 py-2 text-center">
+                <th className="border-b border-r border-slate-200 px-2 py-2 text-center">
                   ขึ้นเวร
+                </th>
+                <th className="border-b border-slate-200 px-2 py-2 text-center w-10">
+                  ลบ
                 </th>
               </tr>
             </thead>
@@ -242,13 +372,27 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
                       className="rounded text-teal-600 focus:ring-teal-500 cursor-pointer"
                     />
                   </td>
-                  <td className="border-b border-slate-200 px-2 py-1.5 text-center">
+                  <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center">
                     <input
                       type="checkbox"
                       checked={n.active}
                       onChange={(e) => onUpdateNurse(n.id, { active: e.target.checked })}
                       className="rounded text-teal-600 focus:ring-teal-500 cursor-pointer"
                     />
+                  </td>
+                  <td className="border-b border-slate-200 px-2 py-1.5 text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm(`ต้องการลบ "${n.name}" ออกจากรายชื่อใช่หรือไม่?`)) {
+                          onDeleteNurse(n.id);
+                        }
+                      }}
+                      title="ลบรายชื่อ"
+                      className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </td>
                 </tr>
               ))}

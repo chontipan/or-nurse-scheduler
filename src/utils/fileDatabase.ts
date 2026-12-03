@@ -51,7 +51,14 @@ function normalizePayload(raw: unknown): Partial<DatabasePayload> {
     nurses: obj.nurses,
     leaves: Array.isArray(obj.leaves) ? obj.leaves : [],
     transfers: Array.isArray(obj.transfers) ? obj.transfers : [],
-    rulesConfig: { ...DEFAULT_CORE_RULES, ...(obj.rulesConfig ?? {}) },
+    rulesConfig: {
+      ...DEFAULT_CORE_RULES,
+      ...(obj.rulesConfig ?? {}),
+      otRates: {
+        ...DEFAULT_CORE_RULES.otRates,
+        ...(obj.rulesConfig?.otRates ?? {}),
+      },
+    },
     customRules: Array.isArray(obj.customRules) ? obj.customRules : [],
     schedules: obj.schedules,
     yearBE: typeof obj.yearBE === 'number' ? obj.yearBE : 2569,

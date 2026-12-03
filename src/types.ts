@@ -48,12 +48,25 @@ export interface LockTransfer {
   month: number;
 }
 
+export interface SwapLog {
+  id: string;
+  day: number;
+  nurseAId: number;
+  nurseBId: number;
+  shiftA: ShiftCode;
+  shiftB: ShiftCode;
+  mode: 'plan' | 'actual';
+  timestamp: string;
+}
+
 export interface MonthSchedule {
   yearBE: number;
   month: number; // 1..12
   holidays: number[];
   startLockId: number;
   grid: Record<number, Record<number, ShiftCode>>; // nurseId -> day -> ShiftCode
+  actualGrid?: Record<number, Record<number, ShiftCode>>;
+  swapLogs?: SwapLog[];
 }
 
 export type WarningSeverity = 'error' | 'warning' | 'info';
@@ -75,6 +88,13 @@ export type CustomRuleType =
 
 export type RuleTargetScope = 'ALL' | RoleGroup | 'NURSE';
 
+export interface OtRatesConfig {
+  standard: number;
+  otc: number;
+  uot: number;
+  sot: number;
+}
+
 export interface CoreRulesConfig {
   totalLocks: number;
   holidayMorningTarget: number;
@@ -93,6 +113,7 @@ export interface CoreRulesConfig {
   balanceHolidaysAcrossMonths: boolean;
   avoidBackToBackHoliday: boolean;
   balanceFestivalHolidays: boolean;
+  otRates: OtRatesConfig;
 }
 
 export const DEFAULT_CORE_RULES: CoreRulesConfig = {
@@ -113,6 +134,12 @@ export const DEFAULT_CORE_RULES: CoreRulesConfig = {
   balanceHolidaysAcrossMonths: true,
   avoidBackToBackHoliday: true,
   balanceFestivalHolidays: true,
+  otRates: {
+    standard: 750,
+    otc: 750,
+    uot: 750,
+    sot: 750,
+  },
 };
 
 export interface NurseCarryOver {
@@ -154,6 +181,17 @@ export function getShiftCategory(code: ShiftCode | undefined): ShiftCategory | n
   if (code === 'ชSOT' || code === 'บSOT' || code === 'ช/บSOT') return 'SOT';
   if (code === 'ช/บUOT') return 'UOT';
   return null;
+}
+
+export function getShiftRate(
+  code: ShiftCode | undefined,
+  rates: OtRatesConfig = DEFAULT_CORE_RULES.otRates
+): number {
+  if (!code || code === 'ช' || code === '0' || code === 'ลา') return 0;
+  if (code === 'OTc' || code === 'ชOTc') return rates.otc;
+  if (code === 'ช/บUOT') return rates.uot;
+  if (code === 'ชSOT' || code === 'บSOT' || code === 'ช/บSOT') return rates.sot;
+  return rates.standard;
 }
 
 export interface ValidationWarning {
