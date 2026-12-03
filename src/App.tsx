@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -6,7 +6,12 @@ import {
   CalendarDays,
   CalendarRange,
   CheckCircle2,
-  Download,
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  HelpCircle,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -34,6 +39,11 @@ import {
   THAI_MONTHS,
 } from './types';
 import { exportScheduleToExcel } from './utils/exportExcel';
+import {
+  type DatabasePayload,
+  exportJsonDatabase,
+  importDatabaseFromFile,
+} from './utils/fileDatabase';
 import { ScheduleGrid } from './components/ScheduleGrid';
 import { LockBookView } from './components/LockBookView';
 import { NurseManager } from './components/NurseManager';
@@ -43,6 +53,7 @@ import { RuleManager } from './components/RuleManager';
 type ActiveTab = 'grid' | 'lockbook' | 'nurses' | 'rules' | 'analytics';
 
 const STORAGE_KEY = 'or-nurse-scheduler-v1';
+const GUIDE_HIDDEN_KEY = 'or-nurse-guide-hidden-v1';
 
 interface PersistedState {
   nurses: Nurse[];
@@ -115,7 +126,22 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('grid');
   const [isExporting, setIsExporting] = useState(false);
   const [rolloutCount, setRolloutCount] = useState<number>(6);
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [lastSavedSource, setLastSavedSource] = useState<string>(
+    'บันทึกอัตโนมัติในเบราว์เซอร์'
+  );
+  const [showQuickGuide, setShowQuickGuide] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(GUIDE_HIDDEN_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
@@ -125,7 +151,25 @@ export function App() {
     }
   }, [state]);
 
+  const toggleQuickGuide = (visible: boolean) => {
+    setShowQuickGuide(visible);
+    try {
+      if (visible) localStorage.removeItem(GUIDE_HIDDEN_KEY);
+      else localStorage.setItem(GUIDE_HIDDEN_KEY, '1');
+    } catch {
+      // Ignore
+    }
+  };
+
   const currentKey = makeKey(state.yearBE, state.month);
+
+  // Count how many prior months exist before the current month
+  const priorMonthCount = useMemo(() => {
+    const targetOrder = state.yearBE * 12 + state.month;
+    return Object.values(state.schedules).filter(
+      (s) => s.yearBE * 12 + s.month < targetOrder
+    ).length;
+  }, [state.schedules, state.yearBE, state.month]);
 
   // Ensure current month has a schedule (auto-creates on month switch if missing)
   const currentSchedule: MonthSchedule = useMemo(() => {
@@ -231,54 +275,13 @@ export function App() {
       carryOver,
     });
     saveCurrentSchedule(schedule);
-  };
-
-  const handleRolloutMonths = (count: number) => {
-    const workingSchedules: Record<string, MonthSchedule> = { ...state.schedules };
-    let y = state.yearBE;
-    let m = state.month;
-    let lockCursor = currentSchedule.startLockId;
-
-    const startLabel = `${THAI_MONTHS[m - 1]} ${y}`;
-    let endLabel = startLabel;
-
-    for (let i = 0; i < count; i++) {
-      const key = makeKey(y, m);
-      const existing = workingSchedules[key];
-      const holidays = existing?.holidays ?? getDefaultHolidays(y, m);
-      const carryOver = computeCarryOverStats(workingSchedules, state.nurses, y, m);
-
-      const { schedule, nextStartLockId } = generateSchedule({
-        yearBE: y,
-        month: m,
-        holidays,
-        startLockId: lockCursor,
-        nurses: state.nurses,
-        leaves: state.leaves,
-        transfers: state.transfers,
-        rulesConfig: state.rulesConfig,
-        customRules: state.customRules,
-        carryOver,
-      });
-
-      workingSchedules[key] = schedule;
-      lockCursor = nextStartLockId;
-      endLabel = `${THAI_MONTHS[m - 1]} ${y}`;
-
-      m++;
-      if (m > 12) {
-        m = 1;
-        y++;
-      }
-    }
-
-    setState((prev) => ({
-      ...prev,
-      schedules: workingSchedules,
-    }));
-    setStatusBanner(
-      `จัดเวรต่อเนื่อง ${count} เดือนสำเร็จ (${startLabel} – ${endLabel}) พร้อมเกลี่ยเวรวันหยุดสะสมข้ามเดือนแล้ว`
-    );
+    setStatusBanner({
+      type: 'success',
+      text:
+        priorMonthCount > 0
+          ? `จัดเวรเดือน ${THAI_MONTHS[state.month - 1]} ${state.yearBE} ใหม่เรียบร้อย (อ้างอิงสถิติเดิม ${priorMonthCount} เดือน)`
+          : `จัดเวรเดือน ${THAI_MONTHS[state.month - 1]} ${state.yearBE} เรียบร้อย`,
+    });
   };
 
   const handleMonthYearChange = (nextYearBE: number, nextMonth: number) => {
@@ -339,6 +342,139 @@ export function App() {
         month: nextMonth,
         schedules: { ...prev.schedules, [key]: generated },
       };
+    });
+  };
+
+  const handlePrevMonth = () => {
+    const prevMonth = state.month === 1 ? 12 : state.month - 1;
+    const prevYear = state.month === 1 ? state.yearBE - 1 : state.yearBE;
+    handleMonthYearChange(prevYear, prevMonth);
+  };
+
+  const handleNextMonthRollForward = () => {
+    const nextMonth = state.month === 12 ? 1 : state.month + 1;
+    const nextYear = state.month === 12 ? state.yearBE + 1 : state.yearBE;
+    const nextKey = makeKey(nextYear, nextMonth);
+    const alreadyExists = Boolean(state.schedules[nextKey]);
+
+    if (alreadyExists) {
+      setState((prev) => ({ ...prev, yearBE: nextYear, month: nextMonth }));
+      setStatusBanner({
+        type: 'success',
+        text: `เปิดดูตารางเดือน ${THAI_MONTHS[nextMonth - 1]} ${nextYear} (กด "จัดเวรใหม่" หากต้องการคำนวณซ้ำ)`,
+      });
+      return;
+    }
+
+    // Ensure current schedule is saved, then generate next month using carryOver + nextStartLockId
+    const workingSchedules: Record<string, MonthSchedule> = {
+      ...state.schedules,
+      [currentKey]: currentSchedule,
+    };
+
+    const currentCarry = computeCarryOverStats(
+      workingSchedules,
+      state.nurses,
+      state.yearBE,
+      state.month
+    );
+    const { nextStartLockId } = generateSchedule({
+      yearBE: state.yearBE,
+      month: state.month,
+      holidays: currentSchedule.holidays,
+      startLockId: currentSchedule.startLockId,
+      nurses: state.nurses,
+      leaves: state.leaves,
+      transfers: state.transfers,
+      rulesConfig: state.rulesConfig,
+      customRules: state.customRules,
+      carryOver: currentCarry,
+    });
+
+    const nextCarry = computeCarryOverStats(
+      workingSchedules,
+      state.nurses,
+      nextYear,
+      nextMonth
+    );
+    const priorCount = Object.values(workingSchedules).filter(
+      (s) => s.yearBE * 12 + s.month < nextYear * 12 + nextMonth
+    ).length;
+
+    const { schedule: nextSchedule } = generateSchedule({
+      yearBE: nextYear,
+      month: nextMonth,
+      holidays: getDefaultHolidays(nextYear, nextMonth),
+      startLockId: nextStartLockId,
+      nurses: state.nurses,
+      leaves: state.leaves,
+      transfers: state.transfers,
+      rulesConfig: state.rulesConfig,
+      customRules: state.customRules,
+      carryOver: nextCarry,
+    });
+
+    setState((prev) => ({
+      ...prev,
+      yearBE: nextYear,
+      month: nextMonth,
+      schedules: {
+        ...workingSchedules,
+        [nextKey]: nextSchedule,
+      },
+    }));
+    setStatusBanner({
+      type: 'success',
+      text: `สร้างเวรเดือน ${THAI_MONTHS[nextMonth - 1]} ${nextYear} จากสถิติเดิม ${priorCount} เดือนเรียบร้อย (ต่อจากล็อค ${nextStartLockId})`,
+    });
+  };
+
+  const handleRolloutMonths = (count: number) => {
+    const workingSchedules: Record<string, MonthSchedule> = { ...state.schedules };
+    let y = state.yearBE;
+    let m = state.month;
+    let lockCursor = currentSchedule.startLockId;
+
+    const startLabel = `${THAI_MONTHS[m - 1]} ${y}`;
+    let endLabel = startLabel;
+
+    for (let i = 0; i < count; i++) {
+      const key = makeKey(y, m);
+      const existing = workingSchedules[key];
+      const holidays = existing?.holidays ?? getDefaultHolidays(y, m);
+      const carryOver = computeCarryOverStats(workingSchedules, state.nurses, y, m);
+
+      const { schedule, nextStartLockId } = generateSchedule({
+        yearBE: y,
+        month: m,
+        holidays,
+        startLockId: lockCursor,
+        nurses: state.nurses,
+        leaves: state.leaves,
+        transfers: state.transfers,
+        rulesConfig: state.rulesConfig,
+        customRules: state.customRules,
+        carryOver,
+      });
+
+      workingSchedules[key] = schedule;
+      lockCursor = nextStartLockId;
+      endLabel = `${THAI_MONTHS[m - 1]} ${y}`;
+
+      m++;
+      if (m > 12) {
+        m = 1;
+        y++;
+      }
+    }
+
+    setState((prev) => ({
+      ...prev,
+      schedules: workingSchedules,
+    }));
+    setStatusBanner({
+      type: 'success',
+      text: `จัดเวรต่อเนื่อง ${count} เดือนสำเร็จ (${startLabel} – ${endLabel}) พร้อมเกลี่ยเวรวันหยุดและเทศกาลข้ามเดือนแล้ว`,
     });
   };
 
@@ -445,12 +581,77 @@ export function App() {
     }));
   };
 
+  const buildDatabasePayload = (): DatabasePayload => ({
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    nurses: state.nurses,
+    leaves: state.leaves,
+    transfers: state.transfers,
+    rulesConfig: state.rulesConfig,
+    customRules: state.customRules,
+    schedules: {
+      ...state.schedules,
+      [currentKey]: currentSchedule,
+    },
+    yearBE: state.yearBE,
+    month: state.month,
+  });
+
   const handleExportExcel = async () => {
     try {
       setIsExporting(true);
-      await exportScheduleToExcel(currentSchedule, state.nurses);
+      const payload = buildDatabasePayload();
+      await exportScheduleToExcel(currentSchedule, state.nurses, payload);
+      setStatusBanner({
+        type: 'success',
+        text: `บันทึกไฟล์ Excel (แบบ คต.2) พร้อมฐานข้อมูลสะสม ${Object.keys(payload.schedules).length} เดือนเรียบร้อย`,
+      });
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const handleExportJson = () => {
+    const payload = buildDatabasePayload();
+    exportJsonDatabase(payload);
+    setStatusBanner({
+      type: 'success',
+      text: `บันทึกไฟล์สำรองข้อมูล (.json) รวม ${Object.keys(payload.schedules).length} เดือนเรียบร้อย`,
+    });
+  };
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const { payload, sourceType } = await importDatabaseFromFile(file);
+      const loadedSchedules = payload.schedules ?? {};
+      const monthTotal = Object.keys(loadedSchedules).length;
+
+      setState({
+        nurses: payload.nurses ?? INITIAL_NURSES,
+        leaves: payload.leaves ?? [],
+        transfers: payload.transfers ?? [],
+        rulesConfig: { ...DEFAULT_CORE_RULES, ...(payload.rulesConfig ?? {}) },
+        customRules: payload.customRules ?? [],
+        schedules: loadedSchedules,
+        yearBE: payload.yearBE ?? 2569,
+        month: payload.month ?? 12,
+      });
+
+      const typeLabel = sourceType === 'excel-db' ? 'Excel (แบบ คต.2)' : 'ไฟล์สำรอง .json';
+      setLastSavedSource(`โหลดจาก: ${file.name}`);
+      setStatusBanner({
+        type: 'success',
+        text: `นำเข้าฐานข้อมูลจาก${typeLabel} สำเร็จ (${payload.nurses?.length ?? 0} คน · ประวัติเวร ${monthTotal} เดือน)`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'ไม่สามารถนำเข้าไฟล์ได้',
+      });
     }
   };
 
@@ -462,6 +663,7 @@ export function App() {
     ) {
       const fresh = buildInitialState();
       setState(fresh);
+      setLastSavedSource('บันทึกอัตโนมัติในเบราว์เซอร์');
       setStatusBanner(null);
     }
   };
@@ -471,33 +673,57 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
+      {/* Hidden file input for Excel/JSON database import */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.json,.txt"
+        onChange={handleImportFile}
+        className="hidden"
+      />
+
       {/* Top Header & Action Controls */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-2xs">
-        <div className="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-[1600px] mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          {/* Brand + Live Status */}
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
+            <div className="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center font-bold text-sm shadow-xs shrink-0">
               OR
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-base sm:text-lg font-bold text-slate-900">
                   ระบบจัดเวรพยาบาลห้องผ่าตัด
                 </h1>
                 <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200 text-[11px] font-medium">
                   รพ.ลำปาง · แบบ คต.2
                 </span>
+                {priorMonthCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold">
+                    อ้างอิงสถิติเดิม {priorMonthCount} เดือน
+                  </span>
+                )}
               </div>
-              <p className="text-xs text-slate-500">
-                พยาบาล {state.nurses.length} คน · {totalLocks} ล็อคทีม · {daysInMonth} วัน
-                (ราชการ {daysInMonth - currentSchedule.holidays.length} / หยุด{' '}
-                {currentSchedule.holidays.length})
+              <p className="text-[11px] text-slate-500">
+                พยาบาล {state.nurses.length} คน · {totalLocks} ล็อค · {daysInMonth} วัน (ราชการ{' '}
+                {daysInMonth - currentSchedule.holidays.length} / หยุด{' '}
+                {currentSchedule.holidays.length}) · {lastSavedSource}
               </p>
             </div>
           </div>
 
+          {/* Simplified Action Bar */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Month & Year Picker */}
+            {/* Month Navigation Pill */}
             <div className="flex items-center bg-slate-100 rounded-lg p-1 gap-1">
+              <button
+                type="button"
+                onClick={handlePrevMonth}
+                title="เดือนก่อนหน้า"
+                className="p-1 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
               <select
                 value={state.month}
                 onChange={(e) =>
@@ -524,15 +750,24 @@ export function App() {
                   </option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={handleNextMonthRollForward}
+                title="สร้างหรือเปิดเดือนถัดไปโดยดึงสถิติเดิมและคิวล็อคต่ออัตโนมัติ"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700 transition-colors cursor-pointer"
+              >
+                <span>จัดเดือนถัดไป</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            {/* Starting Lock Picker */}
-            <div className="flex items-center gap-1.5 bg-slate-100 rounded-lg px-2.5 py-1">
-              <span className="text-xs text-slate-600">เริ่มล็อค:</span>
+            {/* Starting Lock + Regenerate Current Month */}
+            <div className="flex items-center bg-slate-100 rounded-lg p-1 gap-1">
+              <span className="text-[11px] text-slate-600 pl-1.5">เริ่ม:</span>
               <select
                 value={currentSchedule.startLockId}
                 onChange={(e) => handleAutoGenerate(Number(e.target.value))}
-                className="px-1.5 py-0.5 text-xs font-semibold bg-white rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                className="px-1.5 py-1 text-xs font-semibold bg-white rounded-md border border-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500"
               >
                 {Array.from({ length: totalLocks }, (_, i) => i + 1).map((lid) => (
                   <option key={lid} value={lid}>
@@ -540,16 +775,15 @@ export function App() {
                   </option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={() => handleAutoGenerate()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-200 text-teal-700 text-xs font-semibold hover:bg-teal-50 transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                จัดเวรใหม่
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => handleAutoGenerate()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700 transition-colors shadow-xs cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              จัดเวรอัตโนมัติ
-            </button>
 
             {/* Multi-Month Auto Rollout */}
             <div className="inline-flex items-center bg-indigo-50 border border-indigo-200 rounded-lg p-0.5">
@@ -572,88 +806,160 @@ export function App() {
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              disabled={isExporting}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-60 transition-colors shadow-xs cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              {isExporting ? 'กำลังสร้างไฟล์...' : 'Export Excel (แบบ คต.2)'}
-            </button>
+            {/* File Database Group (Open / Save Excel / Save JSON) */}
+            <div className="flex items-center gap-1 bg-emerald-50/70 border border-emerald-200 rounded-lg p-1">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title="เปิดไฟล์ Excel (แบบ คต.2 ที่ Export จากระบบ) หรือไฟล์ .json เพื่อกู้คืนข้อมูลและสถิติเดิมทั้งหมด"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-amber-600" />
+                <span>เปิดไฟล์ฐานข้อมูล</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                disabled={isExporting}
+                title="บันทึกไฟล์ Excel แบบ คต.2 (มีฐานข้อมูลสะสมฝังอยู่ในไฟล์ ใช้เปิดกลับมาทำต่อได้)"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{isExporting ? 'กำลังบันทึก...' : 'บันทึก Excel (คต.2)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportJson}
+                title="บันทึกไฟล์สำรองข้อมูลขนาดเล็ก (.json)"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-emerald-200 text-emerald-800 text-xs font-medium hover:bg-emerald-100/60 transition-colors cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>.json</span>
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={handleResetAll}
               title="รีเซ็ตข้อมูลเริ่มต้น"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-xs hover:bg-slate-100 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 text-xs hover:bg-slate-100 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">รีเซ็ต</span>
             </button>
           </div>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="max-w-[1600px] mx-auto px-4 flex items-center gap-1 overflow-x-auto">
-          {(
-            [
-              { id: 'grid', label: 'ตารางเวร (แบบ คต.2)', icon: CalendarDays },
-              { id: 'lockbook', label: 'สมุดล็อคทีม (21 ล็อค)', icon: BookOpen },
-              { id: 'nurses', label: 'พยาบาล & วันลา', icon: Users },
-              { id: 'rules', label: 'ตั้งค่ากฎ', icon: SlidersHorizontal },
-              { id: 'analytics', label: 'สรุปภาระงาน & ตรวจกฎ', icon: BarChart3 },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? 'border-teal-600 text-teal-700 bg-teal-50/40'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
-                {tab.id === 'rules' && enabledCustomRuleCount > 0 && (
-                  <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-teal-100 text-teal-800">
-                    {enabledCustomRuleCount}
-                  </span>
-                )}
-                {tab.id === 'analytics' && warnings.length > 0 && (
-                  <span
-                    className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold inline-flex items-center gap-0.5 ${
-                      errorCount > 0
-                        ? 'bg-rose-100 text-rose-700'
-                        : 'bg-amber-100 text-amber-700'
-                    }`}
-                  >
-                    <AlertTriangle className="w-2.5 h-2.5" />
-                    {warnings.length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="max-w-[1600px] mx-auto px-4 flex items-center justify-between gap-2 overflow-x-auto">
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { id: 'grid', label: 'ตารางเวร (แบบ คต.2)', icon: CalendarDays },
+                { id: 'lockbook', label: 'สมุดล็อคทีม (21 ล็อค)', icon: BookOpen },
+                { id: 'nurses', label: 'พยาบาล & วันลา', icon: Users },
+                { id: 'rules', label: 'ตั้งค่ากฎ', icon: SlidersHorizontal },
+                { id: 'analytics', label: 'สรุปภาระงาน & ตรวจกฎ', icon: BarChart3 },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'border-teal-600 text-teal-700 bg-teal-50/40'
+                      : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                  {tab.id === 'rules' && enabledCustomRuleCount > 0 && (
+                    <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-teal-100 text-teal-800">
+                      {enabledCustomRuleCount}
+                    </span>
+                  )}
+                  {tab.id === 'analytics' && warnings.length > 0 && (
+                    <span
+                      className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold inline-flex items-center gap-0.5 ${
+                        errorCount > 0
+                          ? 'bg-rose-100 text-rose-700'
+                          : 'bg-amber-100 text-amber-700'
+                      }`}
+                    >
+                      <AlertTriangle className="w-2.5 h-2.5" />
+                      {warnings.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {!showQuickGuide && (
+            <button
+              type="button"
+              onClick={() => toggleQuickGuide(true)}
+              className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-teal-700 whitespace-nowrap py-1 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>วิธีใช้งานด่วน</span>
+            </button>
+          )}
         </div>
       </header>
 
       {/* Main Content */}
       <main className="flex-1 max-w-[1600px] w-full mx-auto p-4 space-y-3">
+        {showQuickGuide && (
+          <div className="bg-teal-50/80 border border-teal-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-teal-900">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-bold text-teal-800">วิธีใช้งานง่ายๆ 3 ขั้นตอน:</span>
+              <span>
+                <strong>1.</strong> ใส่ข้อมูลวันลา/กฎ (ถ้ามี)
+              </span>
+              <span>
+                <strong>2.</strong> กด <strong>จัดเดือนถัดไป ▶</strong> หรือ{' '}
+                <strong>รันต่อเนื่อง</strong> (ระบบคิดสถิติวันหยุด-เทศกาล-เวรดึกเดิมให้อัตโนมัติ)
+              </span>
+              <span>
+                <strong>3.</strong> กด <strong>บันทึก Excel (คต.2)</strong> — ไฟล์ Excel นี้เก็บฐานข้อมูลไว้ในตัว สามารถกด <strong>เปิดไฟล์ฐานข้อมูล</strong> กลับมาทำต่อเดือนหน้าได้ทันที
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleQuickGuide(false)}
+              title="ซ่อนแถบคำแนะนำ"
+              className="text-teal-600 hover:text-teal-900 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {statusBanner && (
-          <div className="flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs font-medium">
+          <div
+            className={`flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl border text-xs font-medium ${
+              statusBanner.type === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+            }`}
+          >
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
-              <span>{statusBanner}</span>
+              {statusBanner.type === 'error' ? (
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
+              )}
+              <span>{statusBanner.text}</span>
             </div>
             <button
               type="button"
               onClick={() => setStatusBanner(null)}
-              className="text-indigo-500 hover:text-indigo-800 cursor-pointer"
+              className="opacity-60 hover:opacity-100 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

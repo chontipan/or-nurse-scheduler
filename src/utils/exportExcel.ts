@@ -9,6 +9,11 @@ import {
   THAI_WEEKDAYS,
   isOtShift,
 } from '../types';
+import {
+  DB_CHUNK_SIZE,
+  DB_SHEET_NAME,
+  type DatabasePayload,
+} from './fileDatabase';
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
   top: { style: 'thin', color: { argb: 'FF94A3B8' } },
@@ -223,7 +228,8 @@ function buildWorksheet(
 
 export async function exportScheduleToExcel(
   schedule: MonthSchedule,
-  nurses: Nurse[]
+  nurses: Nurse[],
+  fullDbPayload?: DatabasePayload
 ): Promise<void> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'ระบบจัดเวรพยาบาลห้องผ่าตัด โรงพยาบาลลำปาง';
@@ -261,6 +267,21 @@ export async function exportScheduleToExcel(
     nurses,
     'actual'
   );
+
+  if (fullDbPayload) {
+    const dbSheet = wb.addWorksheet(DB_SHEET_NAME, {
+      state: 'hidden',
+      properties: { tabColor: { argb: 'FF94A3B8' } },
+    });
+    dbSheet.getRow(1).getCell(1).value =
+      'OR_NURSE_SCHEDULER_DB_V1 (Do not edit manually)';
+    const json = JSON.stringify(fullDbPayload);
+    let rowIdx = 2;
+    for (let i = 0; i < json.length; i += DB_CHUNK_SIZE) {
+      dbSheet.getRow(rowIdx).getCell(1).value = json.slice(i, i + DB_CHUNK_SIZE);
+      rowIdx++;
+    }
+  }
 
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {

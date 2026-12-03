@@ -222,6 +222,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
   // Step 1: Initialize baseline grid (ช on workdays, 0 on holidays, ลา on leaves)
   const grid: Record<number, Record<number, ShiftCode>> = {};
   const otCounts: Record<number, number> = {};
+  const nightOtCounts: Record<number, number> = {};
   const holidayOtCounts: Record<number, number> = {};
   const lastHolidayOtDay: Record<number, number> = {};
   const festivalOtCounts: Record<number, number> = {};
@@ -230,6 +231,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
   for (const nurse of nurses) {
     grid[nurse.id] = {};
     otCounts[nurse.id] = 0;
+    nightOtCounts[nurse.id] = 0;
     holidayOtCounts[nurse.id] = 0;
     lastHolidayOtDay[nurse.id] = -99;
     festivalOtCounts[nurse.id] = 0;
@@ -272,6 +274,9 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
     grid[nurseId][day] = shift;
     if (isOtShift(shift)) {
       otCounts[nurseId] = (otCounts[nurseId] ?? 0) + 1;
+      if (isHardNightShift(shift)) {
+        nightOtCounts[nurseId] = (nightOtCounts[nurseId] ?? 0) + 1;
+      }
       if (holidaySet.has(day)) {
         holidayOtCounts[nurseId] = (holidayOtCounts[nurseId] ?? 0) + 1;
         lastHolidayOtDay[nurseId] = day;
@@ -287,6 +292,11 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
     const pastOt = carryOver?.[nurse.id]?.totalOt ?? 0;
     const uotWeight = nurse.uotPairId && rulesConfig.enableUotPairs ? 4 : 0;
     return pastOt + (otCounts[nurse.id] ?? 0) + uotWeight;
+  };
+
+  const effectiveNightScore = (nurse: Nurse): number => {
+    const pastNight = carryOver?.[nurse.id]?.nightOt ?? 0;
+    return pastNight + (nightOtCounts[nurse.id] ?? 0);
   };
 
   const effectiveHolidayScore = (nurse: Nurse): number => {
@@ -343,6 +353,9 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
 
     const scoreCandidate = (n: Nurse): number => {
       let score = effectiveTotalScore(n) + festivalPenaltyForNurse(n, day);
+      if (isHardNightShift(shift)) {
+        score += effectiveNightScore(n) * 3;
+      }
       if (isHoliday && rulesConfig.balanceHolidaysAcrossMonths) {
         score += effectiveHolidayScore(n) * 5;
         if (
