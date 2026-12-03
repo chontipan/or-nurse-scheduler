@@ -192,6 +192,8 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
     onUpdateCoreRules({ ...rulesConfig, [key]: num });
   };
 
+  const isFreeMode = (rulesConfig.schedulingMode ?? 'FREE') === 'FREE';
+
   const isCoreModified =
     JSON.stringify(rulesConfig) !== JSON.stringify(DEFAULT_CORE_RULES);
 
@@ -207,7 +209,7 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
                 แก้ไขกฎพื้นฐาน (Core Rules)
               </h2>
               <p className="text-[11px] text-slate-500">
-                ปรับโควตาคนต่อกะ จำนวนล็อค และกฎการพักเวรของระบบจัดเวรอัตโนมัติ
+                ปรับโควตาคนต่อกะ รูปแบบการจัดเวร และกฎการพักเวรของระบบอัตโนมัติ
               </p>
             </div>
           </div>
@@ -234,15 +236,77 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
           </div>
         </div>
 
+        {/* Scheduling Mode Switch */}
+        <div className="p-3 rounded-xl border border-teal-200 bg-teal-50/50 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-teal-900">
+              รูปแบบการจัดเวรหลัก
+            </span>
+            <span className="text-[11px] text-teal-700">
+              {isFreeMode
+                ? 'แนะนำ: กระจายเวรและวันหยุดรายคนได้สมดุลที่สุด'
+                : 'จัดหมุนเวียนตามทีม 21 ล็อคแบบดั้งเดิม'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateCoreRules({ ...rulesConfig, schedulingMode: 'FREE' })
+              }
+              className={`px-3 py-2 rounded-lg text-left border transition-colors cursor-pointer ${
+                isFreeMode
+                  ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <div className="text-xs font-bold">
+                จัดอิสระรายบุคคล (ไม่ใช้ล็อค)
+              </div>
+              <div
+                className={`text-[10px] mt-0.5 ${
+                  isFreeMode ? 'text-teal-50' : 'text-slate-500'
+                }`}
+              >
+                คัดเลือกทีละคนจากยอด OT วันหยุด และเทศกาลที่น้อยที่สุด
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateCoreRules({ ...rulesConfig, schedulingMode: 'LOCK' })
+              }
+              className={`px-3 py-2 rounded-lg text-left border transition-colors cursor-pointer ${
+                !isFreeMode
+                  ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <div className="text-xs font-bold">จัดตาม 21 ล็อคทีม</div>
+              <div
+                className={`text-[10px] mt-0.5 ${
+                  !isFreeMode ? 'text-teal-50' : 'text-slate-500'
+                }`}
+              >
+                จับกลุ่มพยาบาล 2–3 คนต่อล็อคแล้วหมุนเวียนตามสมุดล็อค
+              </div>
+            </button>
+          </div>
+        </div>
+
         {/* Numeric Quotas */}
         <div>
           <h3 className="text-xs font-bold text-slate-700 mb-2">
-            1. โควตาอัตรากำลังและจำนวนล็อค
+            {isFreeMode
+              ? '1. โควตาอัตรากำลังต่อกะ'
+              : '1. โควตาอัตรากำลังและจำนวนล็อค'}
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {(
               [
-                ['totalLocks', 'จำนวนล็อคทีมทั้งหมด', 1, 30],
+                ...(isFreeMode
+                  ? []
+                  : [['totalLocks', 'จำนวนล็อคทีมทั้งหมด', 1, 30]]),
                 ['holidayMorningTarget', 'เช้าวันหยุด (ชOT) / วัน', 0, 20],
                 ['afternoonTarget', 'เวรบ่าย (ช/บOT, บOT) / วัน', 0, 20],
                 ['nightTarget', 'เวรดึก (ช/ดOT, ดOT) / วัน', 0, 20],
@@ -250,7 +314,14 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
                 ['sotWorkdayTarget', 'เวร SOT วันราชการ / วัน', 0, 10],
                 ['sotHolidayTarget', 'เวร SOT วันหยุด / วัน', 0, 10],
                 ['sotPrimaryMaxShifts', 'เพดานกลุ่ม SOT หลัก (เวร/ด.)', 1, 31],
-                ['maxLockOtSpread', 'เกณฑ์ต่าง OT สูงสุดในล็อค', 1, 20],
+                [
+                  'maxLockOtSpread',
+                  isFreeMode
+                    ? 'เกณฑ์ต่าง OT สูงสุดในกลุ่มเวรหลัก'
+                    : 'เกณฑ์ต่าง OT สูงสุดในล็อค',
+                  1,
+                  20,
+                ],
               ] as [keyof CoreRulesConfig, string, number, number][]
             ).map(([key, label, min, max]) => (
               <label
@@ -286,7 +357,12 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
                 ['balanceHolidaysAcrossMonths', 'เกลี่ยเวรวันหยุดและยอด OT สะสมข้ามเดือนอัตโนมัติ'],
                 ['avoidBackToBackHoliday', 'หลีกเลี่ยงการจัดเวรวันหยุดติดกัน 2 สุดสัปดาห์ซ้อน'],
                 ['balanceFestivalHolidays', 'เกลี่ยวันหยุดเทศกาล/นักขัตฤกษ์ให้เท่าเทียมข้ามปี (เช่น ปีใหม่–สงกรานต์ไม่ซ้ำคนเดิม)'],
-                ['checkFairnessSpread', 'แจ้งเตือนเมื่อส่วนต่างเวร OT ในกลุ่มล็อคเกินเกณฑ์'],
+                [
+                  'checkFairnessSpread',
+                  isFreeMode
+                    ? 'แจ้งเตือนเมื่อส่วนต่างเวร OT ในกลุ่มเวรหลักเกินเกณฑ์'
+                    : 'แจ้งเตือนเมื่อส่วนต่างเวร OT ในกลุ่มล็อคเกินเกณฑ์',
+                ],
               ] as [keyof CoreRulesConfig, string][]
             ).map(([key, label]) => (
               <label

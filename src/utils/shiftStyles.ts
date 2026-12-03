@@ -34,9 +34,18 @@ export function getRoleGroupBadge(
   roleGroup: RoleGroup,
   lockId: number | null,
   uotPairId: number | null,
-  otcLightOnly?: boolean
+  otcLightOnly?: boolean,
+  isFreeMode = false
 ): { label: string; className: string } {
   if (roleGroup === 'LOCK') {
+    if (isFreeMode) {
+      return {
+        label: uotPairId ? `เวรหลัก · UOT${uotPairId}` : 'เวรหลัก',
+        className: uotPairId
+          ? 'bg-pink-50 text-pink-700 border-pink-200'
+          : 'bg-blue-50 text-blue-700 border-blue-200',
+      };
+    }
     return {
       label: uotPairId ? `ล็อค ${lockId} · UOT${uotPairId}` : `ล็อค ${lockId}`,
       className: uotPairId

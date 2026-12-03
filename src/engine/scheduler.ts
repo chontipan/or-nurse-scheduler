@@ -342,33 +342,14 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
 
   const lockNurses = nurses.filter((n) => n.active && n.roleGroup === 'LOCK');
 
-  const pickFallbackLockNurses = (
+  const selectLockCandidates = (
     day: number,
     count: number,
     shift: ShiftCode,
-    avoidNightFatigue: boolean
+    avoidNightFatigue: boolean,
+    scoreCandidate: (n: Nurse) => number
   ): Nurse[] => {
     if (count <= 0) return [];
-    const isHoliday = holidaySet.has(day);
-
-    const scoreCandidate = (n: Nurse): number => {
-      let score = effectiveTotalScore(n) + festivalPenaltyForNurse(n, day);
-      if (isHardNightShift(shift)) {
-        score += effectiveNightScore(n) * 3;
-      }
-      if (isHoliday && rulesConfig.balanceHolidaysAcrossMonths) {
-        score += effectiveHolidayScore(n) * 5;
-        if (
-          rulesConfig.avoidBackToBackHoliday &&
-          lastHolidayOtDay[n.id] > 0 &&
-          day - lastHolidayOtDay[n.id] <= 6
-        ) {
-          score += 1000;
-        }
-      }
-      return score;
-    };
-
     const candidates = lockNurses
       .filter((n) => isAvailableForShift(n, day, shift))
       .filter((n) => !avoidNightFatigue || !workedNightYesterday(n.id, day))
@@ -389,7 +370,64 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
     return candidates;
   };
 
-  // Step 2: Assign Lock Teams
+  const pickFallbackLockNurses = (
+    day: number,
+    count: number,
+    shift: ShiftCode,
+    avoidNightFatigue: boolean
+  ): Nurse[] => {
+    const isHoliday = holidaySet.has(day);
+    return selectLockCandidates(day, count, shift, avoidNightFatigue, (n) => {
+      let score = effectiveTotalScore(n) + festivalPenaltyForNurse(n, day);
+      if (isHardNightShift(shift)) {
+        score += effectiveNightScore(n) * 3;
+      }
+      if (isHoliday && rulesConfig.balanceHolidaysAcrossMonths) {
+        score += effectiveHolidayScore(n) * 5;
+        if (
+          rulesConfig.avoidBackToBackHoliday &&
+          lastHolidayOtDay[n.id] > 0 &&
+          day - lastHolidayOtDay[n.id] <= 6
+        ) {
+          score += 1000;
+        }
+      }
+      return score;
+    });
+  };
+
+  const pickIndividualMainNurses = (
+    day: number,
+    target: number,
+    shift: ShiftCode,
+    avoidNightFatigue: boolean
+  ): Nurse[] => {
+    const isHoliday = holidaySet.has(day);
+    return selectLockCandidates(day, target, shift, avoidNightFatigue, (n) => {
+      let score = effectiveTotalScore(n) * 10 + festivalPenaltyForNurse(n, day);
+      if (isHardNightShift(shift)) {
+        score += effectiveNightScore(n) * 5;
+      }
+      if (isHoliday && rulesConfig.balanceHolidaysAcrossMonths) {
+        score += effectiveHolidayScore(n) * 10;
+        if (
+          rulesConfig.avoidBackToBackHoliday &&
+          lastHolidayOtDay[n.id] > 0 &&
+          day - lastHolidayOtDay[n.id] <= 6
+        ) {
+          score += 1000;
+        }
+      }
+      if (day > 1 && isOtShift(grid[n.id]?.[day - 1])) {
+        score += 15;
+      }
+      score += ((n.id * 17 + day * 31) % 97) * 0.001;
+      return score;
+    });
+  };
+
+  // Step 2: Assign Main OR Shifts (Free Individual Mode or Lock Team Mode)
+  const isFreeMode = (rulesConfig.schedulingMode ?? 'FREE') === 'FREE';
   let lockCursor = startLockId >= 1 && startLockId <= totalLocks ? startLockId : 1;
   const takeNextLock = (): number => {
     const current = lockCursor;
@@ -458,6 +496,53 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
 
   for (let d = 1; d <= daysInMonth; d++) {
     const isHoliday = holidaySet.has(d);
+
+    if (isFreeMode) {
+      if (isHoliday) {
+        for (const n of pickIndividualMainNurses(
+          d,
+          Math.max(0, rulesConfig.holidayMorningTarget),
+          'ชOT',
+          rulesConfig.avoidNightToHolidayMorning
+        )) {
+          assignShift(n.id, d, 'ชOT');
+        }
+        for (const n of pickIndividualMainNurses(
+          d,
+          Math.max(0, rulesConfig.afternoonTarget),
+          'บOT',
+          false
+        )) {
+          assignShift(n.id, d, 'บOT');
+        }
+        for (const n of pickIndividualMainNurses(
+          d,
+          Math.max(0, rulesConfig.nightTarget),
+          'ดOT',
+          rulesConfig.avoidConsecutiveNight
+        )) {
+          assignShift(n.id, d, 'ดOT');
+        }
+      } else {
+        for (const n of pickIndividualMainNurses(
+          d,
+          Math.max(0, rulesConfig.afternoonTarget),
+          'ช/บOT',
+          false
+        )) {
+          assignShift(n.id, d, 'ช/บOT');
+        }
+        for (const n of pickIndividualMainNurses(
+          d,
+          Math.max(0, rulesConfig.nightTarget),
+          'ช/ดOT',
+          rulesConfig.avoidConsecutiveNight
+        )) {
+          assignShift(n.id, d, 'ช/ดOT');
+        }
+      }
+      continue;
+    }
 
     if (isHoliday) {
       const usedLocksToday = new Set<number>();

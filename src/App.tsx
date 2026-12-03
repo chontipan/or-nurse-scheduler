@@ -439,7 +439,10 @@ export function App() {
     }));
     setStatusBanner({
       type: 'success',
-      text: `สร้างเวรเดือน ${THAI_MONTHS[nextMonth - 1]} ${nextYear} จากสถิติเดิม ${priorCount} เดือนเรียบร้อย (ต่อจากล็อค ${nextStartLockId})`,
+      text:
+        (state.rulesConfig.schedulingMode ?? 'FREE') === 'FREE'
+          ? `สร้างเวรเดือน ${THAI_MONTHS[nextMonth - 1]} ${nextYear} จากสถิติเดิม ${priorCount} เดือนเรียบร้อย (โหมดจัดอิสระ)`
+          : `สร้างเวรเดือน ${THAI_MONTHS[nextMonth - 1]} ${nextYear} จากสถิติเดิม ${priorCount} เดือนเรียบร้อย (ต่อจากล็อค ${nextStartLockId})`,
     });
   };
 
@@ -798,6 +801,7 @@ export function App() {
 
   const daysInMonth = getDaysInMonth(state.yearBE, state.month);
   const totalLocks = Math.max(1, state.rulesConfig.totalLocks || 21);
+  const isFreeMode = (state.rulesConfig.schedulingMode ?? 'FREE') === 'FREE';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
@@ -833,7 +837,9 @@ export function App() {
                 )}
               </div>
               <p className="text-[11px] text-slate-500">
-                พยาบาล {state.nurses.length} คน · {totalLocks} ล็อค · {daysInMonth} วัน (ราชการ{' '}
+                พยาบาล {state.nurses.length} คน ·{' '}
+                {isFreeMode ? 'โหมดจัดอิสระรายบุคคล' : `${totalLocks} ล็อค`} ·{' '}
+                {daysInMonth} วัน (ราชการ{' '}
                 {daysInMonth - currentSchedule.holidays.length} / หยุด{' '}
                 {currentSchedule.holidays.length}) · {lastSavedSource}
               </p>
@@ -889,29 +895,40 @@ export function App() {
               </button>
             </div>
 
-            {/* Starting Lock + Regenerate Current Month */}
-            <div className="flex items-center bg-slate-100 rounded-lg p-1 gap-1">
-              <span className="text-[11px] text-slate-600 pl-1.5">เริ่ม:</span>
-              <select
-                value={currentSchedule.startLockId}
-                onChange={(e) => handleAutoGenerate(Number(e.target.value))}
-                className="px-1.5 py-1 text-xs font-semibold bg-white rounded-md border border-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500"
-              >
-                {Array.from({ length: totalLocks }, (_, i) => i + 1).map((lid) => (
-                  <option key={lid} value={lid}>
-                    ล็อค {lid}
-                  </option>
-                ))}
-              </select>
+            {/* Starting Lock (Lock Mode) + Regenerate Current Month */}
+            {isFreeMode ? (
               <button
                 type="button"
                 onClick={() => handleAutoGenerate()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-200 text-teal-700 text-xs font-semibold hover:bg-teal-50 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-50 border border-teal-200 text-teal-700 text-xs font-semibold hover:bg-teal-100 transition-colors cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 จัดเวรใหม่
               </button>
-            </div>
+            ) : (
+              <div className="flex items-center bg-slate-100 rounded-lg p-1 gap-1">
+                <span className="text-[11px] text-slate-600 pl-1.5">เริ่ม:</span>
+                <select
+                  value={currentSchedule.startLockId}
+                  onChange={(e) => handleAutoGenerate(Number(e.target.value))}
+                  className="px-1.5 py-1 text-xs font-semibold bg-white rounded-md border border-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                >
+                  {Array.from({ length: totalLocks }, (_, i) => i + 1).map((lid) => (
+                    <option key={lid} value={lid}>
+                      ล็อค {lid}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => handleAutoGenerate()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-200 text-teal-700 text-xs font-semibold hover:bg-teal-50 transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  จัดเวรใหม่
+                </button>
+              </div>
+            )}
 
             {/* Multi-Month Auto Rollout */}
             <div className="inline-flex items-center bg-indigo-50 border border-indigo-200 rounded-lg p-0.5">
@@ -985,7 +1002,13 @@ export function App() {
             {(
               [
                 { id: 'grid', label: 'ตารางเวร (แบบ คต.2)', icon: CalendarDays },
-                { id: 'lockbook', label: 'สมุดล็อคทีม (21 ล็อค)', icon: BookOpen },
+                {
+                  id: 'lockbook',
+                  label: isFreeMode
+                    ? 'สรุปรายวัน (เช้า/บ่าย/ดึก)'
+                    : 'สมุดล็อคทีม (21 ล็อค)',
+                  icon: BookOpen,
+                },
                 { id: 'nurses', label: 'พยาบาล & วันลา', icon: Users },
                 { id: 'rules', label: 'ตั้งค่ากฎ', icon: SlidersHorizontal },
                 { id: 'analytics', label: 'สรุปภาระงาน & ตรวจกฎ', icon: BarChart3 },
@@ -1107,11 +1130,16 @@ export function App() {
             onResetActualFromPlan={handleResetActualFromPlan}
             onOpenPersonalCalendar={(id) => setPersonalCalendarNurseId(id)}
             onToggleHoliday={handleToggleHoliday}
+            isFreeMode={isFreeMode}
           />
         )}
 
         {activeTab === 'lockbook' && (
-          <LockBookView schedule={currentSchedule} nurses={state.nurses} />
+          <LockBookView
+            schedule={currentSchedule}
+            nurses={state.nurses}
+            isFreeMode={isFreeMode}
+          />
         )}
 
         {activeTab === 'nurses' && (
@@ -1128,6 +1156,7 @@ export function App() {
             onRemoveLeave={handleRemoveLeave}
             onAddTransfer={handleAddTransfer}
             onRemoveTransfer={handleRemoveTransfer}
+            isFreeMode={isFreeMode}
           />
         )}
 
@@ -1156,6 +1185,7 @@ export function App() {
             warnings={warnings}
             rulesConfig={state.rulesConfig}
             viewMode={viewMode}
+            isFreeMode={isFreeMode}
           />
         )}
 

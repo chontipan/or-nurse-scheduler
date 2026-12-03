@@ -37,6 +37,7 @@ interface ScheduleGridProps {
   onResetActualFromPlan: () => void;
   onOpenPersonalCalendar: (nurseId: number) => void;
   onToggleHoliday: (day: number) => void;
+  isFreeMode?: boolean;
 }
 
 export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
@@ -50,7 +51,10 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
   onResetActualFromPlan,
   onOpenPersonalCalendar,
   onToggleHoliday,
+  isFreeMode: isFreeModeProp,
 }) => {
+  const isFreeMode =
+    isFreeModeProp ?? (rulesConfig.schedulingMode ?? 'FREE') === 'FREE';
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterKey>('ALL');
   const [selectedLock, setSelectedLock] = useState<number | 'ALL'>('ALL');
@@ -257,7 +261,7 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
             {(
               [
                 ['ALL', `ทั้งหมด (${counts.ALL})`],
-                ['LOCK', `21 ล็อค (${counts.LOCK})`],
+                ['LOCK', isFreeMode ? `เวรหลัก (${counts.LOCK})` : `21 ล็อค (${counts.LOCK})`],
                 ['OTC', `OTc (${counts.OTC})`],
                 ['UOT', `คู่ UOT (${counts.UOT})`],
                 ['SOT', `SOT (${counts.SOT})`],
@@ -280,23 +284,25 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
               </button>
             ))}
 
-            <select
-              value={selectedLock}
-              onChange={(e) =>
-                setSelectedLock(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
-              }
-              className="ml-1 px-2.5 py-1 text-xs border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
-            >
-              <option value="ALL">ทุกล็อค (1–21)</option>
-              {Array.from(
-                { length: Math.max(1, rulesConfig.totalLocks || 21) },
-                (_, i) => i + 1
-              ).map((lid) => (
-                <option key={lid} value={lid}>
-                  ล็อค {lid}
-                </option>
-              ))}
-            </select>
+            {!isFreeMode && (
+              <select
+                value={selectedLock}
+                onChange={(e) =>
+                  setSelectedLock(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
+                }
+                className="ml-1 px-2.5 py-1 text-xs border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+              >
+                <option value="ALL">ทุกล็อค (1–21)</option>
+                {Array.from(
+                  { length: Math.max(1, rulesConfig.totalLocks || 21) },
+                  (_, i) => i + 1
+                ).map((lid) => (
+                  <option key={lid} value={lid}>
+                    ล็อค {lid}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
@@ -328,7 +334,7 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                   ชื่อ - นามสกุล
                 </th>
                 <th className="sticky left-[232px] z-30 bg-slate-100 border-b border-r border-slate-300 px-2 py-2 text-center w-24 min-w-[96px]">
-                  กลุ่ม/ล็อค
+                  {isFreeMode ? 'กลุ่มงาน' : 'กลุ่ม/ล็อค'}
                 </th>
                 {days.map((d) => {
                   const isHol = holidaySet.has(d);
@@ -371,7 +377,8 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                   nurse.roleGroup,
                   nurse.lockId,
                   nurse.uotPairId,
-                  nurse.otcLightOnly
+                  nurse.otcLightOnly,
+                  isFreeMode
                 );
                 const stats = nurseStats[nurse.id];
                 return (

@@ -95,7 +95,10 @@ export interface OtRatesConfig {
   sot: number;
 }
 
+export type SchedulingMode = 'FREE' | 'LOCK';
+
 export interface CoreRulesConfig {
+  schedulingMode?: SchedulingMode;
   totalLocks: number;
   holidayMorningTarget: number;
   afternoonTarget: number;
@@ -117,6 +120,7 @@ export interface CoreRulesConfig {
 }
 
 export const DEFAULT_CORE_RULES: CoreRulesConfig = {
+  schedulingMode: 'FREE',
   totalLocks: 21,
   holidayMorningTarget: 6,
   afternoonTarget: 6,

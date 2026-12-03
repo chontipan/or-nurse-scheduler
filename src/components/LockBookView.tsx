@@ -6,9 +6,14 @@ import { type MonthSchedule, type Nurse, THAI_WEEKDAYS } from '../types';
 interface LockBookViewProps {
   schedule: MonthSchedule;
   nurses: Nurse[];
+  isFreeMode?: boolean;
 }
 
-export const LockBookView: React.FC<LockBookViewProps> = ({ schedule, nurses }) => {
+export const LockBookView: React.FC<LockBookViewProps> = ({
+  schedule,
+  nurses,
+  isFreeMode = false,
+}) => {
   const daysInMonth = getDaysInMonth(schedule.yearBE, schedule.month);
   const holidaySet = useMemo(() => new Set(schedule.holidays), [schedule.holidays]);
 
@@ -57,7 +62,7 @@ export const LockBookView: React.FC<LockBookViewProps> = ({ schedule, nurses }) 
             key={n.id}
             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium ${badgeBg}`}
           >
-            {n.lockId && (
+            {!isFreeMode && n.lockId && (
               <span className="text-[10px] opacity-70 font-bold">L{n.lockId}</span>
             )}
             <span>{n.shortName}</span>
@@ -73,11 +78,19 @@ export const LockBookView: React.FC<LockBookViewProps> = ({ schedule, nurses }) 
         <div className="flex items-center gap-2">
           <BookOpen className="w-4 h-4 text-teal-600" />
           <h2 className="text-sm font-bold text-slate-800">
-            มุมมองสมุดล็อคทีมรายวัน (เหมือนสมุดจดมือ)
+            {isFreeMode
+              ? 'สรุปอัตรากำลังรายวัน (เช้า OT / บ่าย OT / ดึก OT / OTc / UOT / SOT)'
+              : 'มุมมองสมุดล็อคทีมรายวัน (เหมือนสมุดจดมือ)'}
           </h2>
         </div>
         <div className="text-xs text-slate-500">
-          เริ่มหมุนเวียนจาก <span className="font-semibold text-teal-700">ล็อค {schedule.startLockId}</span> · แสดงเลขล็อคหน้าชื่อ (L1–L21)
+          {isFreeMode ? (
+            'โหมดจัดอิสระรายบุคคล (ไม่ใช้ล็อค) · เรียงตามกลุ่มเวรในแต่ละวัน'
+          ) : (
+            <>
+              เริ่มหมุนเวียนจาก <span className="font-semibold text-teal-700">ล็อค {schedule.startLockId}</span> · แสดงเลขล็อคหน้าชื่อ (L1–L21)
+            </>
+          )}
         </div>
       </div>
 

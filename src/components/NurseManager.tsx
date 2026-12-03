@@ -22,6 +22,7 @@ interface NurseManagerProps {
   onRemoveLeave: (id: string) => void;
   onAddTransfer: (transfer: Omit<LockTransfer, 'id'>) => void;
   onRemoveTransfer: (id: string) => void;
+  isFreeMode?: boolean;
 }
 
 export const NurseManager: React.FC<NurseManagerProps> = ({
@@ -37,6 +38,7 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
   onRemoveLeave,
   onAddTransfer,
   onRemoveTransfer,
+  isFreeMode = false,
 }) => {
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState<RoleGroup | 'ALL'>('ALL');
@@ -148,7 +150,9 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-teal-600" />
             <h2 className="text-sm font-bold text-slate-800">
-              รายชื่อพยาบาล ({nurses.length} คน) · กำหนดกลุ่มและล็อคทีม
+              {isFreeMode
+                ? `รายชื่อพยาบาล (${nurses.length} คน) · กำหนดกลุ่มเวรและสิทธิ์ขึ้น OT`
+                : `รายชื่อพยาบาล (${nurses.length} คน) · กำหนดกลุ่มและล็อคทีม`}
             </h2>
           </div>
 
@@ -177,7 +181,7 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
               className="px-2.5 py-1 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
             >
               <option value="ALL">ทุกกลุ่ม</option>
-              <option value="LOCK">21 ล็อค</option>
+              <option value="LOCK">{isFreeMode ? 'เวร OR หลัก' : '21 ล็อค'}</option>
               <option value="OTC">กลุ่ม OTc</option>
               <option value="SOT">กลุ่ม SOT</option>
               <option value="NO_OT">ไม่ขึ้น OT</option>
@@ -218,7 +222,7 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
                 onChange={(e) => setNewRoleGroup(e.target.value as RoleGroup)}
                 className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
               >
-                <option value="LOCK">21 ล็อค</option>
+                <option value="LOCK">{isFreeMode ? 'เวร OR หลัก' : '21 ล็อค'}</option>
                 <option value="OTC">OTc</option>
                 <option value="SOT">SOT</option>
                 <option value="NO_OT">ไม่ขึ้น OT</option>
@@ -226,9 +230,9 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
             </div>
             <div>
               <label className="block text-slate-600 mb-1">
-                {newRoleGroup === 'LOCK' ? 'ล็อคทีม' : 'ตำแหน่ง'}
+                {!isFreeMode && newRoleGroup === 'LOCK' ? 'ล็อคทีม' : 'ตำแหน่ง'}
               </label>
-              {newRoleGroup === 'LOCK' ? (
+              {!isFreeMode && newRoleGroup === 'LOCK' ? (
                 <select
                   value={newLockId}
                   onChange={(e) => setNewLockId(Number(e.target.value))}
@@ -280,9 +284,11 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
                 <th className="border-b border-r border-slate-200 px-2 py-2 text-center">
                   กลุ่มงาน OT
                 </th>
-                <th className="border-b border-r border-slate-200 px-2 py-2 text-center">
-                  ล็อค (1–21)
-                </th>
+                {!isFreeMode && (
+                  <th className="border-b border-r border-slate-200 px-2 py-2 text-center">
+                    ล็อค (1–21)
+                  </th>
+                )}
                 <th className="border-b border-r border-slate-200 px-2 py-2 text-center">
                   คู่ UOT
                 </th>
@@ -321,31 +327,33 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
                       }}
                       className="px-2 py-1 rounded border border-slate-200 bg-white text-xs focus:outline-none focus:ring-1 focus:ring-teal-500"
                     >
-                      <option value="LOCK">21 ล็อค</option>
+                      <option value="LOCK">{isFreeMode ? 'เวร OR หลัก' : '21 ล็อค'}</option>
                       <option value="OTC">OTc</option>
                       <option value="SOT">SOT</option>
                       <option value="NO_OT">ไม่ขึ้น OT</option>
                     </select>
                   </td>
-                  <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center">
-                    {n.roleGroup === 'LOCK' ? (
-                      <select
-                        value={n.lockId ?? 1}
-                        onChange={(e) =>
-                          onUpdateNurse(n.id, { lockId: Number(e.target.value) })
-                        }
-                        className="px-2 py-1 rounded border border-slate-200 bg-white text-xs"
-                      >
-                        {Array.from({ length: 21 }, (_, i) => i + 1).map((lid) => (
-                          <option key={lid} value={lid}>
-                            ล็อค {lid}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="text-slate-300">-</span>
-                    )}
-                  </td>
+                  {!isFreeMode && (
+                    <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center">
+                      {n.roleGroup === 'LOCK' ? (
+                        <select
+                          value={n.lockId ?? 1}
+                          onChange={(e) =>
+                            onUpdateNurse(n.id, { lockId: Number(e.target.value) })
+                          }
+                          className="px-2 py-1 rounded border border-slate-200 bg-white text-xs"
+                        >
+                          {Array.from({ length: 21 }, (_, i) => i + 1).map((lid) => (
+                            <option key={lid} value={lid}>
+                              ล็อค {lid}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-slate-300">-</span>
+                      )}
+                    </td>
+                  )}
                   <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center">
                     <select
                       value={n.uotPairId ?? ''}
@@ -495,101 +503,103 @@ export const NurseManager: React.FC<NurseManagerProps> = ({
         </div>
 
         {/* Mid-Month Lock Transfers Card */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-2">
-            <ArrowRightLeft className="w-4 h-4 text-teal-600" />
-            <h3 className="text-sm font-bold text-slate-800">
-              ย้ายล็อคทีมกลางเดือน ({THAI_MONTHS[month - 1]} {yearBE})
-            </h3>
-          </div>
-
-          <form onSubmit={handleTransferSubmit} className="space-y-2.5">
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">พยาบาล (กลุ่มล็อค)</label>
-              <select
-                value={trNurseId}
-                onChange={(e) => setTrNurseId(Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-              >
-                {nurses
-                  .filter((n) => n.roleGroup === 'LOCK')
-                  .map((n) => (
-                    <option key={n.id} value={n.id}>
-                      #{n.id} {n.shortName} (ล็อค {n.lockId})
-                    </option>
-                  ))}
-              </select>
+        {!isFreeMode && (
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3">
+            <div className="flex items-center gap-2 border-b border-slate-100 pb-2">
+              <ArrowRightLeft className="w-4 h-4 text-teal-600" />
+              <h3 className="text-sm font-bold text-slate-800">
+                ย้ายล็อคทีมกลางเดือน ({THAI_MONTHS[month - 1]} {yearBE})
+              </h3>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+
+            <form onSubmit={handleTransferSubmit} className="space-y-2.5">
               <div>
-                <label className="block text-xs text-slate-500 mb-1">มีผลตั้งแต่วันที่</label>
+                <label className="block text-xs text-slate-500 mb-1">พยาบาล (กลุ่มล็อค)</label>
                 <select
-                  value={trFromDay}
-                  onChange={(e) => setTrFromDay(Number(e.target.value))}
+                  value={trNurseId}
+                  onChange={(e) => setTrNurseId(Number(e.target.value))}
                   className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
                 >
-                  {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => (
-                    <option key={d} value={d}>
-                      วันที่ {d}
-                    </option>
-                  ))}
+                  {nurses
+                    .filter((n) => n.roleGroup === 'LOCK')
+                    .map((n) => (
+                      <option key={n.id} value={n.id}>
+                        #{n.id} {n.shortName} (ล็อค {n.lockId})
+                      </option>
+                    ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">ย้ายไปล็อค</label>
-                <select
-                  value={trToLockId}
-                  onChange={(e) => setTrToLockId(Number(e.target.value))}
-                  className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                >
-                  {Array.from({ length: 21 }, (_, i) => i + 1).map((lid) => (
-                    <option key={lid} value={lid}>
-                      ล็อค {lid}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <button
-              type="submit"
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-medium hover:bg-teal-700 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              เพิ่มคำสั่งย้ายล็อค
-            </button>
-          </form>
-
-          <div className="space-y-1.5 max-h-40 overflow-auto custom-scrollbar pt-1">
-            {monthTransfers.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-3">
-                ไม่มีการย้ายล็อคกลางเดือน
-              </p>
-            ) : (
-              monthTransfers.map((tr) => {
-                const n = nurseById.get(tr.nurseId);
-                return (
-                  <div
-                    key={tr.id}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-teal-50/70 border border-teal-100 text-xs"
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">มีผลตั้งแต่วันที่</label>
+                  <select
+                    value={trFromDay}
+                    onChange={(e) => setTrFromDay(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
                   >
-                    <div>
-                      <span className="font-semibold text-teal-800">
-                        วันที่ {tr.fromDay}+
-                      </span>{' '}
-                      · {n?.shortName ?? `#${tr.nurseId}`} → ล็อค {tr.toLockId}
-                    </div>
-                    <button
-                      onClick={() => onRemoveTransfer(tr.id)}
-                      className="text-teal-500 hover:text-teal-700 cursor-pointer"
+                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => (
+                      <option key={d} value={d}>
+                        วันที่ {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">ย้ายไปล็อค</label>
+                  <select
+                    value={trToLockId}
+                    onChange={(e) => setTrToLockId(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                  >
+                    {Array.from({ length: 21 }, (_, i) => i + 1).map((lid) => (
+                      <option key={lid} value={lid}>
+                        ล็อค {lid}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <button
+                type="submit"
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-medium hover:bg-teal-700 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                เพิ่มคำสั่งย้ายล็อค
+              </button>
+            </form>
+
+            <div className="space-y-1.5 max-h-40 overflow-auto custom-scrollbar pt-1">
+              {monthTransfers.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-3">
+                  ไม่มีการย้ายล็อคกลางเดือน
+                </p>
+              ) : (
+                monthTransfers.map((tr) => {
+                  const n = nurseById.get(tr.nurseId);
+                  return (
+                    <div
+                      key={tr.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-teal-50/70 border border-teal-100 text-xs"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })
-            )}
+                      <div>
+                        <span className="font-semibold text-teal-800">
+                          วันที่ {tr.fromDay}+
+                        </span>{' '}
+                        · {n?.shortName ?? `#${tr.nurseId}`} → ล็อค {tr.toLockId}
+                      </div>
+                      <button
+                        onClick={() => onRemoveTransfer(tr.id)}
+                        className="text-teal-500 hover:text-teal-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

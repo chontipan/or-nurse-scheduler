@@ -28,6 +28,7 @@ interface AnalyticsPanelProps {
   warnings: ValidationWarning[];
   rulesConfig?: CoreRulesConfig;
   viewMode?: 'plan' | 'actual';
+  isFreeMode?: boolean;
 }
 
 export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
@@ -37,7 +38,10 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   warnings,
   rulesConfig = DEFAULT_CORE_RULES,
   viewMode = 'plan',
+  isFreeMode: isFreeModeProp,
 }) => {
+  const isFreeMode =
+    isFreeModeProp ?? (rulesConfig.schedulingMode ?? 'FREE') === 'FREE';
   const [sortBy, setSortBy] = useState<'total' | 'holiday' | 'festival' | 'night' | 'id'>(
     'festival'
   );
@@ -209,7 +213,9 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <div className="text-xs text-slate-500">ช่วงเวรกลุ่ม 21 ล็อค (เดือนนี้)</div>
+          <div className="text-xs text-slate-500">
+            {isFreeMode ? 'ช่วงเวรกลุ่มเวรหลัก (เดือนนี้)' : 'ช่วงเวรกลุ่ม 21 ล็อค (เดือนนี้)'}
+          </div>
           <div className="text-2xl font-bold text-blue-700 mt-1">
             {summary.lockMin} – {summary.lockMax}{' '}
             <span className="text-sm font-normal text-slate-500">เวร</span>
@@ -256,7 +262,8 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                 n.roleGroup,
                 n.lockId,
                 n.uotPairId,
-                n.otcLightOnly
+                n.otcLightOnly,
+                isFreeMode
               );
               const barColor =
                 n.roleGroup === 'OTC'
@@ -359,13 +366,13 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-semibold">
-              OT สะสม (กลุ่มล็อค): {multiMonthData.lockTotalMin}–{multiMonthData.lockTotalMax} เวร
+              {isFreeMode ? 'OT สะสม (เวรหลัก)' : 'OT สะสม (กลุ่มล็อค)'}: {multiMonthData.lockTotalMin}–{multiMonthData.lockTotalMax} เวร
             </span>
             <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
-              วันหยุดสะสม (กลุ่มล็อค): {multiMonthData.lockHolidayMin}–{multiMonthData.lockHolidayMax} เวร
+              {isFreeMode ? 'วันหยุดสะสม (เวรหลัก)' : 'วันหยุดสะสม (กลุ่มล็อค)'}: {multiMonthData.lockHolidayMin}–{multiMonthData.lockHolidayMax} เวร
             </span>
             <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-              เทศกาลสะสม (กลุ่มล็อค): {multiMonthData.lockFestivalMin}–{multiMonthData.lockFestivalMax} เวร
+              {isFreeMode ? 'เทศกาลสะสม (เวรหลัก)' : 'เทศกาลสะสม (กลุ่มล็อค)'}: {multiMonthData.lockFestivalMin}–{multiMonthData.lockFestivalMax} เวร
             </span>
 
             <select
@@ -397,7 +404,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                   ชื่อ - นามสกุล
                 </th>
                 <th className="border-b border-r border-slate-200 px-2 py-2 text-center">
-                  กลุ่ม/ล็อค
+                  {isFreeMode ? 'กลุ่มงาน' : 'กลุ่ม/ล็อค'}
                 </th>
                 <th className="border-b border-r border-slate-200 px-3 py-2 text-center">
                   OT สะสมรวม
@@ -425,7 +432,8 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                   r.nurse.roleGroup,
                   r.nurse.lockId,
                   r.nurse.uotPairId,
-                  r.nurse.otcLightOnly
+                  r.nurse.otcLightOnly,
+                  isFreeMode
                 );
                 return (
                   <tr key={r.nurse.id} className="hover:bg-slate-50">
