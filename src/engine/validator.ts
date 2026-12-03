@@ -1,4 +1,8 @@
-import { getDaysInMonth, getWeekdayIndex } from '../data/initialData';
+import {
+  getDaysInMonth,
+  getFestivalHolidays,
+  getWeekdayIndex,
+} from '../data/initialData';
 import {
   type CoreRulesConfig,
   type CustomRule,
@@ -123,7 +127,8 @@ export function validateSchedule(
   nurses: Nurse[],
   leaves: LeaveRequest[],
   rulesConfig: CoreRulesConfig = DEFAULT_CORE_RULES,
-  customRules: CustomRule[] = []
+  customRules: CustomRule[] = [],
+  allSchedules?: Record<string, MonthSchedule>
 ): ValidationWarning[] {
   const warnings: ValidationWarning[] = [];
   const daysInMonth = getDaysInMonth(schedule.yearBE, schedule.month);
@@ -246,6 +251,66 @@ export function validateSchedule(
           category: 'fairness',
           message: `ความต่างเวร OT ในกลุ่มล็อคอยู่ที่ ${minOt}–${maxOt} เวร (ต่างกัน ${maxOt - minOt} เวร, เกินเกณฑ์ ${rulesConfig.maxLockOtSpread} เวร)`,
         });
+      }
+    }
+  }
+
+  // 4b. Avoid repeating the exact same festival holiday as the previous year
+  if ((rulesConfig.avoidRepeatFestivalYearly ?? true) && allSchedules) {
+    const currFests = getFestivalHolidays(schedule.yearBE, schedule.month);
+    if (currFests.length > 0) {
+      const prevYearFestNurses: Record<string, Set<number>> = {};
+      for (const s of Object.values(allSchedules)) {
+        if (s.yearBE !== schedule.yearBE - 1) continue;
+        for (const f of getFestivalHolidays(s.yearBE, s.month)) {
+          if (!prevYearFestNurses[f.name]) prevYearFestNurses[f.name] = new Set();
+          for (const n of nurses) {
+            if (isOtShift(s.grid[n.id]?.[f.day])) {
+              prevYearFestNurses[f.name].add(n.id);
+            }
+          }
+        }
+      }
+
+      const currMonthFestNurses: Record<string, Set<number>> = {};
+      for (const f of currFests) {
+        if (!currMonthFestNurses[f.name]) currMonthFestNurses[f.name] = new Set();
+        for (const n of nurses) {
+          if (isOtShift(schedule.grid[n.id]?.[f.day])) {
+            currMonthFestNurses[f.name].add(n.id);
+          }
+        }
+      }
+
+      for (const f of currFests) {
+        const prevSet = prevYearFestNurses[f.name];
+        if (!prevSet || prevSet.size === 0) continue;
+        const currSet = currMonthFestNurses[f.name] ?? new Set<number>();
+
+        for (const n of nurses) {
+          if (!n.active) continue;
+          if (!isOtShift(schedule.grid[n.id]?.[f.day])) continue;
+          if (!prevSet.has(n.id)) continue;
+
+          const hasFreshPeer = nurses.some(
+            (other) =>
+              other.active &&
+              other.roleGroup === n.roleGroup &&
+              !(other.roleGroup === 'OTC' && other.otcLightOnly) &&
+              !prevSet.has(other.id) &&
+              !currSet.has(other.id)
+          );
+          if (hasFreshPeer) {
+            warnings.push({
+              id: `fest-repeat-${n.id}-${f.day}`,
+              severity: 'warning',
+              category: 'fairness',
+              day: f.day,
+              nurseId: n.id,
+              message: `[ห้ามซ้ำเทศกาลข้ามปี] ${n.shortName} (#${n.id}) ขึ้นเวร ${f.name} วันที่ ${f.day} ซ้ำกับปี ${schedule.yearBE - 1}`,
+            });
+          }
+        }
       }
     }
   }

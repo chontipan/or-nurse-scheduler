@@ -57,16 +57,17 @@ export function computeCarryOverStats(
       festivalOt: 0,
       nightOt: 0,
       lastDayWasNight: false,
+      festivalLastYearByName: {},
     };
   }
 
   const targetOrder = targetYearBE * 12 + targetMonth;
-  const priorSchedules = Object.values(schedules)
+  const allPriorSchedules = Object.values(schedules)
     .filter((s) => s.yearBE * 12 + s.month < targetOrder)
-    .sort((a, b) => a.yearBE * 12 + a.month - (b.yearBE * 12 + b.month))
-    .slice(-12);
+    .sort((a, b) => a.yearBE * 12 + a.month - (b.yearBE * 12 + b.month));
+  const recentSchedules = allPriorSchedules.slice(-12);
 
-  for (const sched of priorSchedules) {
+  for (const sched of recentSchedules) {
     const daysInMonth = getDaysInMonth(sched.yearBE, sched.month);
     const holidaySet = new Set(sched.holidays);
     const festivalDaySet = new Set(
@@ -86,10 +87,26 @@ export function computeCarryOverStats(
     }
   }
 
+  // Record the most recent BE year each nurse worked each named festival holiday across all prior years
+  for (const sched of allPriorSchedules) {
+    const fests = getFestivalHolidays(sched.yearBE, sched.month);
+    if (fests.length === 0) continue;
+    for (const n of nurses) {
+      const row = sched.grid[n.id];
+      if (!row) continue;
+      const map = result[n.id].festivalLastYearByName!;
+      for (const f of fests) {
+        if (isOtShift(row[f.day])) {
+          map[f.name] = Math.max(map[f.name] ?? 0, sched.yearBE);
+        }
+      }
+    }
+  }
+
   // Check immediately preceding month's last day for night-to-morning boundary protection
   const prevMonth = targetMonth === 1 ? 12 : targetMonth - 1;
   const prevYear = targetMonth === 1 ? targetYearBE - 1 : targetYearBE;
-  const prevSched = priorSchedules.find(
+  const prevSched = recentSchedules.find(
     (s) => s.yearBE === prevYear && s.month === prevMonth
   );
   if (prevSched) {
@@ -203,9 +220,10 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
 
   const daysInMonth = getDaysInMonth(yearBE, month);
   const holidaySet = new Set(holidays);
-  const festivalDaySet = new Set(
-    getFestivalHolidays(yearBE, month).map((f) => f.day)
-  );
+  const monthFestivals = getFestivalHolidays(yearBE, month);
+  const festivalDaySet = new Set(monthFestivals.map((f) => f.day));
+  const festivalNameByDay = new Map(monthFestivals.map((f) => [f.day, f.name]));
+  const avoidRepeatFestivalYearly = rulesConfig.avoidRepeatFestivalYearly ?? true;
   const sortedHolidays = Array.from(holidaySet)
     .filter((d) => d >= 1 && d <= daysInMonth)
     .sort((a, b) => a - b);
@@ -310,12 +328,33 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
   };
 
   const festivalPenaltyForNurse = (nurse: Nurse, day: number): number => {
-    if (!rulesConfig.balanceFestivalHolidays || !festivalDaySet.has(day)) return 0;
-    const sameFestStreak =
-      lastFestivalOtDay[nurse.id] > 0 && day - lastFestivalOtDay[nurse.id] <= 3
-        ? 2000
-        : 0;
-    return effectiveFestivalScore(nurse) * 40 + sameFestStreak;
+    const festName = festivalNameByDay.get(day);
+    if (!festName) return 0;
+
+    let penalty = 0;
+    if (rulesConfig.balanceFestivalHolidays) {
+      const sameFestStreak =
+        lastFestivalOtDay[nurse.id] > 0 && day - lastFestivalOtDay[nurse.id] <= 3
+          ? 2000
+          : 0;
+      penalty += effectiveFestivalScore(nurse) * 40 + sameFestStreak;
+    }
+
+    if (avoidRepeatFestivalYearly) {
+      const prevYear = carryOver?.[nurse.id]?.festivalLastYearByName?.[festName];
+      if (prevYear !== undefined) {
+        const yearsAgo = yearBE - prevYear;
+        if (yearsAgo === 1) {
+          penalty += 50000;
+        } else if (yearsAgo === 2) {
+          penalty += 5000;
+        } else if (yearsAgo >= 3) {
+          penalty += Math.round(500 / yearsAgo);
+        }
+      }
+    }
+
+    return penalty;
   };
 
   const getEffectiveLockId = (nurse: Nurse, day: number): number | null => {
@@ -462,6 +501,17 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
           : 0;
 
       let penalty = 0;
+      const festName = festivalNameByDay.get(day);
+      if (avoidRepeatFestivalYearly && festName) {
+        for (const m of members) {
+          const prevYear = carryOver?.[m.id]?.festivalLastYearByName?.[festName];
+          if (prevYear === yearBE - 1) {
+            penalty += 50000;
+          } else if (prevYear === yearBE - 2) {
+            penalty += 5000;
+          }
+        }
+      }
       if (
         rulesConfig.balanceFestivalHolidays &&
         festivalDaySet.has(day) &&

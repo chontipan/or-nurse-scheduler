@@ -244,9 +244,17 @@ export function App() {
         state.nurses,
         state.leaves,
         state.rulesConfig,
-        state.customRules
+        state.customRules,
+        state.schedules
       ),
-    [currentSchedule, state.nurses, state.leaves, state.rulesConfig, state.customRules]
+    [
+      currentSchedule,
+      state.nurses,
+      state.leaves,
+      state.rulesConfig,
+      state.customRules,
+      state.schedules,
+    ]
   );
 
   const errorCount = useMemo(
@@ -940,6 +948,7 @@ export function App() {
                 <option value={3}>3 เดือน</option>
                 <option value={6}>6 เดือน</option>
                 <option value={12}>12 เดือน</option>
+                <option value={24}>24 เดือน (2 ปี)</option>
               </select>
               <button
                 type="button"

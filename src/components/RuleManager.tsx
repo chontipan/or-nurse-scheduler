@@ -357,6 +357,7 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
                 ['balanceHolidaysAcrossMonths', 'เกลี่ยเวรวันหยุดและยอด OT สะสมข้ามเดือนอัตโนมัติ'],
                 ['avoidBackToBackHoliday', 'หลีกเลี่ยงการจัดเวรวันหยุดติดกัน 2 สุดสัปดาห์ซ้อน'],
                 ['balanceFestivalHolidays', 'เกลี่ยวันหยุดเทศกาล/นักขัตฤกษ์ให้เท่าเทียมข้ามปี (เช่น ปีใหม่–สงกรานต์ไม่ซ้ำคนเดิม)'],
+                ['avoidRepeatFestivalYearly', 'ห้ามจัดเวรวันหยุดเทศกาลเดิมซ้ำคนเดิมในปีถัดไป (เช่น ปีใหม่/สงกรานต์/วันแม่/วันพ่อ ไม่ซ้ำคนเดิมทุกปี)'],
                 [
                   'checkFairnessSpread',
                   isFreeMode
@@ -372,7 +373,11 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
                 <span className="text-xs text-slate-700 font-medium">{label}</span>
                 <input
                   type="checkbox"
-                  checked={Boolean(rulesConfig[key])}
+                  checked={
+                    key === 'avoidRepeatFestivalYearly'
+                      ? (rulesConfig[key] ?? true)
+                      : Boolean(rulesConfig[key])
+                  }
                   onChange={(e) =>
                     onUpdateCoreRules({ ...rulesConfig, [key]: e.target.checked })
                   }

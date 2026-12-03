@@ -116,6 +116,7 @@ export interface CoreRulesConfig {
   balanceHolidaysAcrossMonths: boolean;
   avoidBackToBackHoliday: boolean;
   balanceFestivalHolidays: boolean;
+  avoidRepeatFestivalYearly: boolean;
   otRates: OtRatesConfig;
 }
 
@@ -138,6 +139,7 @@ export const DEFAULT_CORE_RULES: CoreRulesConfig = {
   balanceHolidaysAcrossMonths: true,
   avoidBackToBackHoliday: true,
   balanceFestivalHolidays: true,
+  avoidRepeatFestivalYearly: true,
   otRates: {
     standard: 750,
     otc: 750,
@@ -152,6 +154,7 @@ export interface NurseCarryOver {
   festivalOt: number;
   nightOt: number;
   lastDayWasNight: boolean;
+  festivalLastYearByName?: Record<string, number>;
 }
 
 export interface FestivalHolidayInfo {
