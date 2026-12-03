@@ -51,8 +51,9 @@ import { NurseManager } from './components/NurseManager';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { RuleManager } from './components/RuleManager';
 import { PersonalCalendarModal } from './components/PersonalCalendarModal';
+import { GuidePanel } from './components/GuidePanel';
 
-type ActiveTab = 'grid' | 'lockbook' | 'nurses' | 'rules' | 'analytics';
+type ActiveTab = 'grid' | 'lockbook' | 'nurses' | 'rules' | 'analytics' | 'guide';
 
 const STORAGE_KEY = 'or-nurse-scheduler-v1';
 const GUIDE_HIDDEN_KEY = 'or-nurse-guide-hidden-v1';
@@ -988,6 +989,7 @@ export function App() {
                 { id: 'nurses', label: 'พยาบาล & วันลา', icon: Users },
                 { id: 'rules', label: 'ตั้งค่ากฎ', icon: SlidersHorizontal },
                 { id: 'analytics', label: 'สรุปภาระงาน & ตรวจกฎ', icon: BarChart3 },
+                { id: 'guide', label: 'คู่มือการใช้งาน', icon: HelpCircle },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -1029,11 +1031,11 @@ export function App() {
           {!showQuickGuide && (
             <button
               type="button"
-              onClick={() => toggleQuickGuide(true)}
+              onClick={() => setActiveTab('guide')}
               className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-teal-700 whitespace-nowrap py-1 cursor-pointer"
             >
               <HelpCircle className="w-3.5 h-3.5" />
-              <span>วิธีใช้งานด่วน</span>
+              <span>คู่มือการใช้งาน</span>
             </button>
           )}
         </div>
@@ -1155,6 +1157,10 @@ export function App() {
             rulesConfig={state.rulesConfig}
             viewMode={viewMode}
           />
+        )}
+
+        {activeTab === 'guide' && (
+          <GuidePanel onNavigateTab={(tab) => setActiveTab(tab)} />
         )}
       </main>
 
