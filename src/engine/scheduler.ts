@@ -1,5 +1,6 @@
 import { getDaysInMonth, getWeekdayIndex } from '../data/initialData';
 import {
+  type CarryOverStats,
   type CoreRulesConfig,
   type CustomRule,
   DEFAULT_CORE_RULES,
@@ -22,6 +23,7 @@ export interface GenerateScheduleParams {
   transfers: LockTransfer[];
   rulesConfig?: CoreRulesConfig;
   customRules?: CustomRule[];
+  carryOver?: CarryOverStats;
 }
 
 export interface GenerateScheduleResult {
@@ -35,6 +37,63 @@ function isHardNightShift(code: ShiftCode | undefined): boolean {
 
 function isSotShift(code: ShiftCode | undefined): boolean {
   return code === 'ชSOT' || code === 'บSOT' || code === 'ช/บSOT';
+}
+
+export function computeCarryOverStats(
+  schedules: Record<string, MonthSchedule>,
+  nurses: Nurse[],
+  targetYearBE: number,
+  targetMonth: number
+): CarryOverStats {
+  const result: CarryOverStats = {};
+  for (const n of nurses) {
+    result[n.id] = {
+      totalOt: 0,
+      holidayOt: 0,
+      nightOt: 0,
+      lastDayWasNight: false,
+    };
+  }
+
+  const targetOrder = targetYearBE * 12 + targetMonth;
+  const priorSchedules = Object.values(schedules)
+    .filter((s) => s.yearBE * 12 + s.month < targetOrder)
+    .sort((a, b) => a.yearBE * 12 + a.month - (b.yearBE * 12 + b.month))
+    .slice(-12);
+
+  for (const sched of priorSchedules) {
+    const daysInMonth = getDaysInMonth(sched.yearBE, sched.month);
+    const holidaySet = new Set(sched.holidays);
+    for (const n of nurses) {
+      const row = sched.grid[n.id];
+      if (!row) continue;
+      for (let d = 1; d <= daysInMonth; d++) {
+        const code = row[d];
+        if (!isOtShift(code)) continue;
+        result[n.id].totalOt++;
+        if (holidaySet.has(d)) result[n.id].holidayOt++;
+        if (isHardNightShift(code)) result[n.id].nightOt++;
+      }
+    }
+  }
+
+  // Check immediately preceding month's last day for night-to-morning boundary protection
+  const prevMonth = targetMonth === 1 ? 12 : targetMonth - 1;
+  const prevYear = targetMonth === 1 ? targetYearBE - 1 : targetYearBE;
+  const prevSched = priorSchedules.find(
+    (s) => s.yearBE === prevYear && s.month === prevMonth
+  );
+  if (prevSched) {
+    const lastDay = getDaysInMonth(prevSched.yearBE, prevSched.month);
+    for (const n of nurses) {
+      const lastCode = prevSched.grid[n.id]?.[lastDay];
+      if (isHardNightShift(lastCode)) {
+        result[n.id].lastDayWasNight = true;
+      }
+    }
+  }
+
+  return result;
 }
 
 function ruleAppliesToNurse(rule: CustomRule, nurse: Nurse): boolean {
@@ -130,6 +189,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
     transfers,
     rulesConfig = DEFAULT_CORE_RULES,
     customRules = [],
+    carryOver,
   } = params;
 
   const daysInMonth = getDaysInMonth(yearBE, month);
@@ -140,7 +200,6 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
 
   const totalLocks = Math.max(1, rulesConfig.totalLocks || 21);
 
-  // Build leave lookup: `${nurseId}-${day}`
   const leaveSet = new Set<string>();
   for (const lv of leaves) {
     if (lv.yearBE === yearBE && lv.month === month) {
@@ -151,10 +210,14 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
   // Step 1: Initialize baseline grid (ช on workdays, 0 on holidays, ลา on leaves)
   const grid: Record<number, Record<number, ShiftCode>> = {};
   const otCounts: Record<number, number> = {};
+  const holidayOtCounts: Record<number, number> = {};
+  const lastHolidayOtDay: Record<number, number> = {};
 
   for (const nurse of nurses) {
     grid[nurse.id] = {};
     otCounts[nurse.id] = 0;
+    holidayOtCounts[nurse.id] = 0;
+    lastHolidayOtDay[nurse.id] = -99;
     for (let d = 1; d <= daysInMonth; d++) {
       if (leaveSet.has(`${nurse.id}-${d}`)) {
         grid[nurse.id][d] = 'ลา';
@@ -183,7 +246,9 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
   };
 
   const workedNightYesterday = (nurseId: number, day: number): boolean => {
-    if (day <= 1) return false;
+    if (day === 1) {
+      return Boolean(carryOver?.[nurseId]?.lastDayWasNight);
+    }
     return isHardNightShift(grid[nurseId]?.[day - 1]);
   };
 
@@ -191,7 +256,22 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
     grid[nurseId][day] = shift;
     if (isOtShift(shift)) {
       otCounts[nurseId] = (otCounts[nurseId] ?? 0) + 1;
+      if (holidaySet.has(day)) {
+        holidayOtCounts[nurseId] = (holidayOtCounts[nurseId] ?? 0) + 1;
+        lastHolidayOtDay[nurseId] = day;
+      }
     }
+  };
+
+  const effectiveTotalScore = (nurse: Nurse): number => {
+    const pastOt = carryOver?.[nurse.id]?.totalOt ?? 0;
+    const uotWeight = nurse.uotPairId && rulesConfig.enableUotPairs ? 4 : 0;
+    return pastOt + (otCounts[nurse.id] ?? 0) + uotWeight;
+  };
+
+  const effectiveHolidayScore = (nurse: Nurse): number => {
+    const pastHol = carryOver?.[nurse.id]?.holidayOt ?? 0;
+    return pastHol + (holidayOtCounts[nurse.id] ?? 0);
   };
 
   const getEffectiveLockId = (nurse: Nurse, day: number): number | null => {
@@ -225,10 +305,27 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
     avoidNightFatigue: boolean
   ): Nurse[] => {
     if (count <= 0) return [];
+    const isHoliday = holidaySet.has(day);
+
+    const scoreCandidate = (n: Nurse): number => {
+      let score = effectiveTotalScore(n);
+      if (isHoliday && rulesConfig.balanceHolidaysAcrossMonths) {
+        score += effectiveHolidayScore(n) * 5;
+        if (
+          rulesConfig.avoidBackToBackHoliday &&
+          lastHolidayOtDay[n.id] > 0 &&
+          day - lastHolidayOtDay[n.id] <= 6
+        ) {
+          score += 1000;
+        }
+      }
+      return score;
+    };
+
     const candidates = lockNurses
       .filter((n) => isAvailableForShift(n, day, shift))
       .filter((n) => !avoidNightFatigue || !workedNightYesterday(n.id, day))
-      .sort((a, b) => otCounts[a.id] - otCounts[b.id] || a.id - b.id);
+      .sort((a, b) => scoreCandidate(a) - scoreCandidate(b) || a.id - b.id);
 
     if (candidates.length >= count) {
       return candidates.slice(0, count);
@@ -238,14 +335,14 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
       const pickedIds = new Set(candidates.map((c) => c.id));
       const extra = lockNurses
         .filter((n) => !pickedIds.has(n.id) && isAvailableForShift(n, day, shift))
-        .sort((a, b) => otCounts[a.id] - otCounts[b.id] || a.id - b.id);
+        .sort((a, b) => scoreCandidate(a) - scoreCandidate(b) || a.id - b.id);
       return [...candidates, ...extra].slice(0, count);
     }
 
     return candidates;
   };
 
-  // Step 2: Assign Lock Teams sequentially
+  // Step 2: Assign Lock Teams
   let lockCursor = startLockId >= 1 && startLockId <= totalLocks ? startLockId : 1;
   const takeNextLock = (): number => {
     const current = lockCursor;
@@ -253,15 +350,67 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
     return current;
   };
 
+  const pickHolidayLocks = (
+    day: number,
+    count: number,
+    usedLocksToday: Set<number>,
+    avoidNightYesterday: boolean
+  ): number[] => {
+    if (!rulesConfig.balanceHolidaysAcrossMonths) {
+      return Array.from({ length: count }, () => takeNextLock());
+    }
+
+    const scored: { lid: number; score: number }[] = [];
+    for (let lid = 1; lid <= totalLocks; lid++) {
+      if (usedLocksToday.has(lid)) continue;
+      const members = getLockMembers(lid, day);
+      if (members.length === 0) continue;
+
+      const avgHoliday =
+        members.reduce((sum, m) => sum + effectiveHolidayScore(m), 0) / members.length;
+      const avgTotal =
+        members.reduce((sum, m) => sum + effectiveTotalScore(m), 0) / members.length;
+
+      let penalty = 0;
+      if (
+        rulesConfig.avoidBackToBackHoliday &&
+        members.some((m) => lastHolidayOtDay[m.id] > 0 && day - lastHolidayOtDay[m.id] <= 6)
+      ) {
+        penalty += 1000;
+      }
+      if (avoidNightYesterday && members.some((m) => workedNightYesterday(m.id, day))) {
+        penalty += 500;
+      }
+
+      const tieBreaker = ((lid - lockCursor + totalLocks) % totalLocks) * 0.01;
+      scored.push({
+        lid,
+        score: avgHoliday * 10 + avgTotal + penalty + tieBreaker,
+      });
+    }
+
+    scored.sort((a, b) => a.score - b.score);
+    const chosen = scored.slice(0, count).map((s) => s.lid);
+    for (const lid of chosen) usedLocksToday.add(lid);
+    return chosen;
+  };
+
   for (let d = 1; d <= daysInMonth; d++) {
     const isHoliday = holidaySet.has(d);
 
     if (isHoliday) {
+      const usedLocksToday = new Set<number>();
+
       // Morning OT
       const mTarget = Math.max(0, rulesConfig.holidayMorningTarget);
       if (mTarget > 0) {
         const mLocksCount = Math.max(1, Math.ceil(mTarget / 3));
-        const mLocks = Array.from({ length: mLocksCount }, () => takeNextLock());
+        const mLocks = pickHolidayLocks(
+          d,
+          mLocksCount,
+          usedLocksToday,
+          rulesConfig.avoidNightToHolidayMorning
+        );
         let mAssigned = 0;
         for (const lid of mLocks) {
           for (const n of getLockMembers(lid, d)) {
@@ -292,7 +441,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
       const aTarget = Math.max(0, rulesConfig.afternoonTarget);
       if (aTarget > 0) {
         const aLocksCount = Math.max(1, Math.ceil(aTarget / 3));
-        const aLocks = Array.from({ length: aLocksCount }, () => takeNextLock());
+        const aLocks = pickHolidayLocks(d, aLocksCount, usedLocksToday, false);
         let aAssigned = 0;
         for (const lid of aLocks) {
           for (const n of getLockMembers(lid, d)) {
@@ -314,7 +463,12 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
       const nTarget = Math.max(0, rulesConfig.nightTarget);
       if (nTarget > 0) {
         const nLocksCount = Math.max(1, Math.floor(nTarget / 3) || 1);
-        const nLocks = Array.from({ length: nLocksCount }, () => takeNextLock());
+        const nLocks = pickHolidayLocks(
+          d,
+          nLocksCount,
+          usedLocksToday,
+          rulesConfig.avoidConsecutiveNight
+        );
         let nAssigned = 0;
         for (const lid of nLocks) {
           for (const n of getLockMembers(lid, d)) {
@@ -425,10 +579,21 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
       const availableCore = coreOtcNurses
         .filter((n) => isAvailableForShift(n, d, otcCode))
         .sort((a, b) => {
-          const aPrev = d > 1 && isOtShift(grid[a.id][d - 1]) ? 0.5 : 0;
-          const bPrev = d > 1 && isOtShift(grid[b.id][d - 1]) ? 0.5 : 0;
-          const diff = otCounts[a.id] + aPrev - (otCounts[b.id] + bPrev);
-          return diff !== 0 ? diff : a.id - b.id;
+          const aScore =
+            (carryOver?.[a.id]?.totalOt ?? 0) +
+            otCounts[a.id] +
+            (isHoliday && rulesConfig.balanceHolidaysAcrossMonths
+              ? effectiveHolidayScore(a) * 3
+              : 0) +
+            (d > 1 && isOtShift(grid[a.id][d - 1]) ? 0.5 : 0);
+          const bScore =
+            (carryOver?.[b.id]?.totalOt ?? 0) +
+            otCounts[b.id] +
+            (isHoliday && rulesConfig.balanceHolidaysAcrossMonths
+              ? effectiveHolidayScore(b) * 3
+              : 0) +
+            (d > 1 && isOtShift(grid[b.id][d - 1]) ? 0.5 : 0);
+          return aScore !== bScore ? aScore - bScore : a.id - b.id;
         });
 
       let otcAssigned = 0;
@@ -440,7 +605,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
       if (otcAssigned < otcTarget) {
         const availableFallback = fallbackOtcNurses
           .filter((n) => isAvailableForShift(n, d, otcCode))
-          .sort((a, b) => otCounts[a.id] - otCounts[b.id] || a.id - b.id);
+          .sort((a, b) => effectiveTotalScore(a) - effectiveTotalScore(b) || a.id - b.id);
         for (const n of availableFallback.slice(0, otcTarget - otcAssigned)) {
           assignShift(n.id, d, otcCode);
         }
@@ -476,14 +641,12 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
                 (!rulesConfig.avoidNightToHolidayMorning || !workedNightYesterday(m.id, d))
             )
           ) {
-            // Also verify pair members don't violate AVOID_PAIR_SAME_SHIFT with each other
             assignShift(pairMembers[0].id, d, 'ช/บUOT');
             if (isAvailableForShift(pairMembers[1], d, 'ช/บUOT')) {
               assignShift(pairMembers[1].id, d, 'ช/บUOT');
               pairCursor = (idx + 1) % pairIds.length;
               break;
             } else {
-              // Rollback first member if second conflicted (e.g. AVOID_PAIR_SAME_SHIFT)
               grid[pairMembers[0].id][d] = 'ช';
               otCounts[pairMembers[0].id] = Math.max(0, otCounts[pairMembers[0].id] - 1);
             }
@@ -500,6 +663,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
   );
 
   const pickSotNurse = (day: number, shift: ShiftCode): Nurse | null => {
+    const isHoliday = holidaySet.has(day);
     const primaryAvail = sotPrimary
       .filter(
         (n) =>
@@ -507,7 +671,15 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
           (day === 1 || !isSotShift(grid[n.id][day - 1])) &&
           otCounts[n.id] < rulesConfig.sotPrimaryMaxShifts
       )
-      .sort((a, b) => otCounts[a.id] - otCounts[b.id] || a.id - b.id);
+      .sort(
+        (a, b) =>
+          (carryOver?.[a.id]?.totalOt ?? 0) +
+          otCounts[a.id] +
+          (isHoliday ? effectiveHolidayScore(a) * 3 : 0) -
+          ((carryOver?.[b.id]?.totalOt ?? 0) +
+            otCounts[b.id] +
+            (isHoliday ? effectiveHolidayScore(b) * 3 : 0)) || a.id - b.id
+      );
 
     if (primaryAvail.length > 0) {
       return primaryAvail[0];
@@ -520,7 +692,13 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
           (!rulesConfig.avoidNightToHolidayMorning || !workedNightYesterday(n.id, day)) &&
           (day === 1 || !isSotShift(grid[n.id][day - 1]))
       )
-      .sort((a, b) => otCounts[a.id] - otCounts[b.id] || a.id - b.id);
+      .sort(
+        (a, b) =>
+          effectiveTotalScore(a) +
+          (isHoliday ? effectiveHolidayScore(a) * 3 : 0) -
+          (effectiveTotalScore(b) + (isHoliday ? effectiveHolidayScore(b) * 3 : 0)) ||
+          a.id - b.id
+      );
 
     if (secondaryAvail.length > 0) {
       return secondaryAvail[0];
@@ -528,7 +706,7 @@ export function generateSchedule(params: GenerateScheduleParams): GenerateSchedu
 
     const relaxed = [...sotPrimary, ...sotSecondary]
       .filter((n) => isAvailableForShift(n, day, shift))
-      .sort((a, b) => otCounts[a.id] - otCounts[b.id] || a.id - b.id);
+      .sort((a, b) => effectiveTotalScore(a) - effectiveTotalScore(b) || a.id - b.id);
 
     return relaxed[0] ?? null;
   };

@@ -283,6 +283,8 @@ export const RuleManager: React.FC<RuleManagerProps> = ({
                 ['enableLightOtcMonday', 'เปิดจัด OTc เสริมวันจันทร์ (นางพวงพิกุล)'],
                 ['avoidConsecutiveNight', 'ห้ามขึ้นเวรดึกติดกัน 2 คืน (ดOT / ช/ดOT)'],
                 ['avoidNightToHolidayMorning', 'ห้ามขึ้นเวรดึกต่อด้วยเวรเช้าวันหยุด (ชOT)'],
+                ['balanceHolidaysAcrossMonths', 'เกลี่ยเวรวันหยุดและยอด OT สะสมข้ามเดือนอัตโนมัติ'],
+                ['avoidBackToBackHoliday', 'หลีกเลี่ยงการจัดเวรวันหยุดติดกัน 2 สุดสัปดาห์ซ้อน'],
                 ['checkFairnessSpread', 'แจ้งเตือนเมื่อส่วนต่างเวร OT ในกลุ่มล็อคเกินเกณฑ์'],
               ] as [keyof CoreRulesConfig, string][]
             ).map(([key, label]) => (

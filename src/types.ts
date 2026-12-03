@@ -90,6 +90,8 @@ export interface CoreRulesConfig {
   avoidNightToHolidayMorning: boolean;
   checkFairnessSpread: boolean;
   maxLockOtSpread: number;
+  balanceHolidaysAcrossMonths: boolean;
+  avoidBackToBackHoliday: boolean;
 }
 
 export const DEFAULT_CORE_RULES: CoreRulesConfig = {
@@ -107,7 +109,18 @@ export const DEFAULT_CORE_RULES: CoreRulesConfig = {
   avoidNightToHolidayMorning: true,
   checkFairnessSpread: true,
   maxLockOtSpread: 4,
+  balanceHolidaysAcrossMonths: true,
+  avoidBackToBackHoliday: true,
 };
+
+export interface NurseCarryOver {
+  totalOt: number;
+  holidayOt: number;
+  nightOt: number;
+  lastDayWasNight: boolean;
+}
+
+export type CarryOverStats = Record<number, NurseCarryOver>;
 
 export interface CustomRule {
   id: string;

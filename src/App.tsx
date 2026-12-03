@@ -4,11 +4,14 @@ import {
   BarChart3,
   BookOpen,
   CalendarDays,
+  CalendarRange,
+  CheckCircle2,
   Download,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Users,
+  X,
 } from 'lucide-react';
 import {
   INITIAL_LEAVES,
@@ -17,7 +20,7 @@ import {
   getDaysInMonth,
   getDefaultHolidays,
 } from './data/initialData';
-import { generateSchedule } from './engine/scheduler';
+import { computeCarryOverStats, generateSchedule } from './engine/scheduler';
 import { validateSchedule } from './engine/validator';
 import {
   type CoreRulesConfig,
@@ -111,6 +114,8 @@ export function App() {
   const [state, setState] = useState<PersistedState>(() => loadPersistedState());
   const [activeTab, setActiveTab] = useState<ActiveTab>('grid');
   const [isExporting, setIsExporting] = useState(false);
+  const [rolloutCount, setRolloutCount] = useState<number>(6);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -132,6 +137,12 @@ export function App() {
     const prevSchedule = state.schedules[makeKey(prevYear, prevMonth)];
     let inferredStartLock = 1;
     if (prevSchedule) {
+      const prevCarry = computeCarryOverStats(
+        state.schedules,
+        state.nurses,
+        prevSchedule.yearBE,
+        prevSchedule.month
+      );
       const prevRes = generateSchedule({
         yearBE: prevSchedule.yearBE,
         month: prevSchedule.month,
@@ -142,9 +153,17 @@ export function App() {
         transfers: state.transfers,
         rulesConfig: state.rulesConfig,
         customRules: state.customRules,
+        carryOver: prevCarry,
       });
       inferredStartLock = prevRes.nextStartLockId;
     }
+
+    const carryOver = computeCarryOverStats(
+      state.schedules,
+      state.nurses,
+      state.yearBE,
+      state.month
+    );
 
     return generateSchedule({
       yearBE: state.yearBE,
@@ -156,6 +175,7 @@ export function App() {
       transfers: state.transfers,
       rulesConfig: state.rulesConfig,
       customRules: state.customRules,
+      carryOver,
     }).schedule;
   }, [state, currentKey]);
 
@@ -192,6 +212,12 @@ export function App() {
   };
 
   const handleAutoGenerate = (overrideStartLock?: number) => {
+    const carryOver = computeCarryOverStats(
+      state.schedules,
+      state.nurses,
+      state.yearBE,
+      state.month
+    );
     const { schedule } = generateSchedule({
       yearBE: state.yearBE,
       month: state.month,
@@ -202,8 +228,57 @@ export function App() {
       transfers: state.transfers,
       rulesConfig: state.rulesConfig,
       customRules: state.customRules,
+      carryOver,
     });
     saveCurrentSchedule(schedule);
+  };
+
+  const handleRolloutMonths = (count: number) => {
+    const workingSchedules: Record<string, MonthSchedule> = { ...state.schedules };
+    let y = state.yearBE;
+    let m = state.month;
+    let lockCursor = currentSchedule.startLockId;
+
+    const startLabel = `${THAI_MONTHS[m - 1]} ${y}`;
+    let endLabel = startLabel;
+
+    for (let i = 0; i < count; i++) {
+      const key = makeKey(y, m);
+      const existing = workingSchedules[key];
+      const holidays = existing?.holidays ?? getDefaultHolidays(y, m);
+      const carryOver = computeCarryOverStats(workingSchedules, state.nurses, y, m);
+
+      const { schedule, nextStartLockId } = generateSchedule({
+        yearBE: y,
+        month: m,
+        holidays,
+        startLockId: lockCursor,
+        nurses: state.nurses,
+        leaves: state.leaves,
+        transfers: state.transfers,
+        rulesConfig: state.rulesConfig,
+        customRules: state.customRules,
+        carryOver,
+      });
+
+      workingSchedules[key] = schedule;
+      lockCursor = nextStartLockId;
+      endLabel = `${THAI_MONTHS[m - 1]} ${y}`;
+
+      m++;
+      if (m > 12) {
+        m = 1;
+        y++;
+      }
+    }
+
+    setState((prev) => ({
+      ...prev,
+      schedules: workingSchedules,
+    }));
+    setStatusBanner(
+      `จัดเวรต่อเนื่อง ${count} เดือนสำเร็จ (${startLabel} – ${endLabel}) พร้อมเกลี่ยเวรวันหยุดสะสมข้ามเดือนแล้ว`
+    );
   };
 
   const handleMonthYearChange = (nextYearBE: number, nextMonth: number) => {
@@ -218,6 +293,12 @@ export function App() {
       const pSched = prev.schedules[makeKey(pYear, pMonth)];
       let startLock = 1;
       if (pSched) {
+        const prevCarry = computeCarryOverStats(
+          prev.schedules,
+          prev.nurses,
+          pSched.yearBE,
+          pSched.month
+        );
         startLock = generateSchedule({
           yearBE: pSched.yearBE,
           month: pSched.month,
@@ -228,8 +309,16 @@ export function App() {
           transfers: prev.transfers,
           rulesConfig: prev.rulesConfig,
           customRules: prev.customRules,
+          carryOver: prevCarry,
         }).nextStartLockId;
       }
+
+      const carryOver = computeCarryOverStats(
+        prev.schedules,
+        prev.nurses,
+        nextYearBE,
+        nextMonth
+      );
 
       const generated = generateSchedule({
         yearBE: nextYearBE,
@@ -241,6 +330,7 @@ export function App() {
         transfers: prev.transfers,
         rulesConfig: prev.rulesConfig,
         customRules: prev.customRules,
+        carryOver,
       }).schedule;
 
       return {
@@ -372,6 +462,7 @@ export function App() {
     ) {
       const fresh = buildInitialState();
       setState(fresh);
+      setStatusBanner(null);
     }
   };
 
@@ -460,6 +551,27 @@ export function App() {
               จัดเวรอัตโนมัติ
             </button>
 
+            {/* Multi-Month Auto Rollout */}
+            <div className="inline-flex items-center bg-indigo-50 border border-indigo-200 rounded-lg p-0.5">
+              <select
+                value={rolloutCount}
+                onChange={(e) => setRolloutCount(Number(e.target.value))}
+                className="px-2 py-1 text-xs font-semibold text-indigo-900 bg-transparent focus:outline-none"
+              >
+                <option value={3}>3 เดือน</option>
+                <option value={6}>6 เดือน</option>
+                <option value={12}>12 เดือน</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => handleRolloutMonths(rolloutCount)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 transition-colors cursor-pointer"
+              >
+                <CalendarRange className="w-3.5 h-3.5" />
+                รันต่อเนื่อง
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={handleExportExcel}
@@ -531,7 +643,23 @@ export function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-[1600px] w-full mx-auto p-4">
+      <main className="flex-1 max-w-[1600px] w-full mx-auto p-4 space-y-3">
+        {statusBanner && (
+          <div className="flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs font-medium">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
+              <span>{statusBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusBanner(null)}
+              className="text-indigo-500 hover:text-indigo-800 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {activeTab === 'grid' && (
           <ScheduleGrid
             schedule={currentSchedule}
@@ -581,6 +709,7 @@ export function App() {
         {activeTab === 'analytics' && (
           <AnalyticsPanel
             schedule={currentSchedule}
+            allSchedules={state.schedules}
             nurses={state.nurses}
             warnings={warnings}
           />
